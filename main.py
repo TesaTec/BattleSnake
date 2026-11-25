@@ -157,19 +157,17 @@ def move(game_state: typing.Dict) -> typing.Dict:
         print(f"MOVE {game_state['turn']}: No safe moves detected! Moving down")
         return {"move": "down"}
 
-    # Choose a random move from the safe ones
     next_move = move_towards_food(game_state)
-
-    # TODO: Step 4 - Move towards food instead of random, to regain health and survive longer
-    food = game_state['board']['food']
-
-    move_towards_food(game_state)
+    if next_move not in safe_moves:
+        next_move = random.choice(safe_moves)
 
     if recording_enabled:
         record_state(game_state, next_move)
     return {"move": next_move}
 
 def move_towards_food(game_state):
+    if not game_state['board']['food']:
+        return None
     board_x= game_state['board']['width']
     board_y= game_state['board']['height']
 
@@ -249,17 +247,15 @@ def move_towards_food(game_state):
             new_node = Node(parent=current_node, position=node_position)
             children.append(new_node)
         for child in children:
-            for closed_child in closedList:
-                if child == closed_child:
-                    continue
+            if child in closedList:
+                continue
 
             child.g = current_node.g + 1
-            child.h = ((child.position[0] - end_node.position[0]) ** 2) + ((child.position[1] - end_node.position[1]) ** 2)
+            child.h = abs(child.position[0] - end_node.position[0]) + abs(child.position[1] - end_node.position[1])
             child.f = child.g + child.h
 
-            for open_node in openList:
-                if child == open_node and child.g > open_node.g:
-                    continue
+            if any(child == open_node and child.g >= open_node.g for open_node in openList):
+                continue
 
             openList.append(child)
 
