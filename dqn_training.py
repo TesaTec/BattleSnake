@@ -12,8 +12,19 @@ from pathlib import Path
 import gymnasium as gym
 import numpy as np
 from stable_baselines3 import DQN
-from hisss_tools import DELTAS, TURN_LIMIT, new_game, board, advance, replay
+from hisss_tools import DELTAS, TURN_LIMIT, new_game, board, advance, replay, TURN_LIMIT
+from multi_tools import new_multi_game, board_of, step_vs_astar, replay_multi
 
+def flood_fill(start, blocked, w, h):
+    seen, stack = {start}, [start]
+    while stack:
+        cx, cy = stack.pop()
+        for dx, dy in DELTAS:
+            n = (cx+dx, cy+dy)
+            if 0 <= n[0] < w and 0 <= n[1] < h and n not in blocked and n not in seen:
+                seen.add(n)
+                stack.append(n)
+    return len(seen)
 
 def prepare_observation(state):
     """Convert one Battlesnake board dictionary into the seven inputs of our network.
@@ -30,17 +41,55 @@ def prepare_observation(state):
        We reuse this function in dqn_battlesnake.py: the trained network expects
        exactly the same inputs in exactly the same order when playing a real game.
     """
+
     b, s = state["board"], state["you"]
     x, y = s["head"]["x"], s["head"]["y"]
     body = [(p["x"], p["y"]) for p in s["body"]]
     # HISSS may omit repeated tail cells; the official API includes them.
     # A single tail tip vacates its cell on the next move. A stacked tip stays blocked.
-    blocked = body if len(body) < s["length"] else body[:-1]
+    blocked = set(body if len(body) < s["length"] else body[:-1])
+
+    for snake in b["snakes"]:
+        if snake["id"] != s["id"]:
+            other = []
+            for part in snake["body"]:
+                other.append((part["x"], part["y"]))
+            blocked.update(other if len(other) < snake["length"] else other[:-1])
+
+
+
     safe = [0 <= x+dx < b["width"] and 0 <= y+dy < b["height"] and (x+dx,y+dy) not in blocked
             for dx,dy in DELTAS]
+
+    board_size = b["width"] * b["height"]
+    space = []
+    for (dx, dy), ok in zip(DELTAS, safe):
+        if ok:
+            reachable = flood_fill((x + dx, y + dy), blocked, b["width"], b["height"])
+            space.append(reachable / board_size)
+        else:
+            space.append(0)
+
+    danger = set()
+    for snake in b["snakes"]:
+        is_me = snake["id"] == s["id"]
+        is_shorter = snake["length"] < s["length"]
+        if is_me or is_shorter:
+            continue
+
+        hx = snake["head"]["x"]
+        hy = snake["head"]["y"]
+        for dx, dy in DELTAS:
+            danger.add((hx + dx, hy + dy))
+
+    head_risk = []
+    for dx, dy in DELTAS:
+        next_cell = (x + dx, y + dy)
+        head_risk.append(next_cell in danger)
+
     food = min(b["food"], key=lambda p:(abs(p["x"]-x)+abs(p["y"]-y), p["x"], p["y"]),
                default=s["head"])
-    return np.array([*safe, (food["x"]-x)/(b["width"]-1), (food["y"]-y)/(b["height"]-1),
+    return np.array([*safe, *space, *head_risk, (food["x"]-x)/(b["width"]-1), (food["y"]-y)/(b["height"]-1),
                      s["health"]/100], dtype=np.float32)
 
 
@@ -55,7 +104,7 @@ class SoloEnv(gym.Env):
     """
     action_space = gym.spaces.Discrete(4)
     # todo: update the shape (third parameter) to match whatever you return in prepare_observations
-    observation_space = gym.spaces.Box(-1., 1., (7,), dtype=np.float32)
+    observation_space = gym.spaces.Box(-1., 1., (15,), dtype=np.float32)
     def __init__(self):
         self.game, self.history, self.steps = None, [], 0
 
@@ -65,13 +114,13 @@ class SoloEnv(gym.Env):
         self.close()
         # Draw a new HISSS seed for each game from the seeded Gymnasium generator.
         # Only score and apples restart here; steps and history span all episodes.
-        self.game = new_game(self.np_random.integers(2**31-1))
+        self.game = new_multi_game(self.np_random.integers(2**31-1))
         self.score, self.apples = 0., 0
-        return prepare_observation(board(self.game)), {}
+        return prepare_observation(board_of(self.game, 0)), {}
 
     def step(self, action):
         """Apply one move and return (next observation, reward, terminated, truncated, info)."""
-        reward, dead, ate = advance(self.game, action)
+        reward, dead, ate = step_vs_astar(self.game, action)
         self.steps += 1
         self.score += reward
         self.apples += ate
@@ -83,7 +132,7 @@ class SoloEnv(gym.Env):
             self.history.append((self.steps, self.score, self.apples, turns))
         # After death, seven zeros keep the expected shape; there is no next decision.
         # todo: update the shape (first parameter) to match whatever you return in prepare_observations
-        obs = np.zeros(7, np.float32) if dead else prepare_observation(board(self.game))
+        obs = np.zeros(15, np.float32) if dead else prepare_observation(board_of(self.game, 0))
         return obs, reward, dead, capped, {}
 
     def close(self):
@@ -117,7 +166,7 @@ def train(seed, steps, folder):
     # TODO 1.1: Replace None with an SB3 DQN. Give it "MlpPolicy", our env and seed,
     # TODO 2.1: Try to replace DQN with PPO and see if it does better after training
     # and unpack options as keyword arguments. Create it once so it retains experience.
-    model = None
+    model = DQN("MlpPolicy", env, seed=seed)
 
     if model is None:
         raise NotImplementedError("Set the model two lines above.")
@@ -129,7 +178,7 @@ def train(seed, steps, folder):
             # TODO 1.2: Replace the exception with a call to the model's learn method.
             # Use block_steps for total_timesteps; the last block may be shorter. Set
             # reset_num_timesteps to False so progress continues across blocks.
-            raise NotImplementedError("Train your agent here.")
+            model.learn(total_timesteps=block_steps, reset_num_timesteps=False)
             steps_left -= block_steps
 
             # Report on the average performance in the last 20 recently completed games
@@ -174,9 +223,9 @@ def visualize(model, history, folder, seed):
     fig.savefig(folder/"training.png", dpi=130)
     plt.close(fig)
     def greedy(game):
-        action, _ = model.predict(prepare_observation(board(game)), deterministic=True)
+        action, _ = model.predict(prepare_observation(board_of(game, 0)), deterministic=True)
         return int(action)
-    replay(greedy, seed+1000000, folder/"greedy.gif", "DQN: greedy replay")
+    replay_multi(greedy, seed+1000000, folder/"greedy.gif", "DQN: greedy replay")
 
 
 if __name__ == "__main__":

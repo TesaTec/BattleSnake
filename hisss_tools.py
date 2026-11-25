@@ -18,7 +18,7 @@ def new_game(seed):
     import hisss
     seed_native(seed)
     return hisss.BattleSnakeGame(hisss.BattleSnakeConfig(
-        w=7, h=7, num_players=1, min_food=1, food_spawn_chance=0, all_actions_legal=True))
+        w=11, h=11, num_players=1, min_food=1, food_spawn_chance=0, all_actions_legal=True))
 
 
 def board(game):
@@ -87,9 +87,9 @@ def replay(policy, seed, gif, title):
             draw = ImageDraw.Draw(im)
             draw.text((12, 10), title, fill="#15243b")
             def tile(x,y):
-                return (12+40*x, 30+40*(6-y), 50+40*x, 68+40*(6-y))
-            for x in range(7):
-                for y in range(7):
+                return (12+40*x, 30+40*(10-y), 50+40*x, 68+40*(10-y))
+            for x in range(11):
+                for y in range(11):
                     draw.rectangle(tile(x,y), fill="#15243b")
             for p in state["board"]["food"]:
                 a,b,c,d = tile(p["x"],p["y"])
