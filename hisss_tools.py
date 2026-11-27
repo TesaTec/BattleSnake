@@ -6,7 +6,7 @@ import numpy as np
 # HISSS order: up, right, down, left. All four moves are allowed, including collisions.
 MOVES = ("up", "right", "down", "left")
 DELTAS = ((0, 1), (1, 0), (0, -1), (-1, 0))
-TURN_LIMIT = 250
+TURN_LIMIT = 1000
 
 
 def seed_native(seed):

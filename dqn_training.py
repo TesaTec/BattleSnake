@@ -89,8 +89,24 @@ def prepare_observation(state):
 
     food = min(b["food"], key=lambda p:(abs(p["x"]-x)+abs(p["y"]-y), p["x"], p["y"]),
                default=s["head"])
-    return np.array([*safe, *space, *head_risk, (food["x"]-x)/(b["width"]-1), (food["y"]-y)/(b["height"]-1),
-                     s["health"]/100], dtype=np.float32)
+
+    def contested(f):
+        mine = abs(f["x"] - x) + abs(f["y"] - y)
+        for sn in b["snakes"]:
+            if sn["id"] == s["id"]:
+                continue
+            theirs = abs(f["x"] - sn["head"]["x"]) + abs(f["y"] - sn["head"]["y"])
+            if theirs < mine or (theirs == mine and sn["length"] >= s["length"]):
+                return True
+        return False
+
+    n_enemies = sum(1 for sn in b["snakes"] if sn["id"] != s["id"])
+    return np.array([*safe, *space, *head_risk,
+                     (food["x"] - x) / (b["width"] - 1), (food["y"] - y) / (b["height"] - 1),
+                     s["health"] / 100,
+                     float(bool(b["food"]) and contested(food)),
+                     s["length"] / board_size,
+                     n_enemies / 3], dtype=np.float32)
 
 
 class SoloEnv(gym.Env):
@@ -104,7 +120,7 @@ class SoloEnv(gym.Env):
     """
     action_space = gym.spaces.Discrete(4)
     # todo: update the shape (third parameter) to match whatever you return in prepare_observations
-    observation_space = gym.spaces.Box(-1., 1., (15,), dtype=np.float32)
+    observation_space = gym.spaces.Box(-1., 1., (18,), dtype=np.float32)
     def __init__(self):
         self.game, self.history, self.steps = None, [], 0
 
@@ -132,7 +148,7 @@ class SoloEnv(gym.Env):
             self.history.append((self.steps, self.score, self.apples, turns))
         # After death, seven zeros keep the expected shape; there is no next decision.
         # todo: update the shape (first parameter) to match whatever you return in prepare_observations
-        obs = np.zeros(15, np.float32) if dead else prepare_observation(board_of(self.game, 0))
+        obs = np.zeros(18, np.float32) if dead else prepare_observation(board_of(self.game, 0))
         return obs, reward, dead, capped, {}
 
     def close(self):
@@ -140,6 +156,21 @@ class SoloEnv(gym.Env):
             self.game.close()
             self.game = None
 
+from stable_baselines3.common.callbacks import BaseCallback
+
+class Progress(BaseCallback):
+    def __init__(self, env, total, every=1000):
+        super().__init__()
+        self.env, self.total, self.every = env, total, every
+
+    def _on_step(self):
+        if self.num_timesteps % self.every == 0:
+            recent = self.env.history[-20:]
+            if recent:
+                m = np.mean(recent, axis=0)
+                print(f"{self.num_timesteps}/{self.total} | eps {self.model.exploration_rate:.2f} | "
+                      f"last {len(recent)}: return {m[1]:.2f}, apples {m[2]:.1f}, turns {m[3]:.1f}")
+        return True
 
 def train(seed, steps, folder):
     """Train one network and return (trained model, history of completed episodes).
@@ -157,43 +188,18 @@ def train(seed, steps, folder):
     import torch
     torch.set_num_threads(1)
     env = SoloEnv()
-    # The two hidden layers have 32 neurons each. After collecting initial experience,
-    # SB3 trains every four moves. Epsilon stays at 0.15 so the snake keeps exploring.
-    options = dict(device="cpu", learning_rate=0.001, buffer_size=20000, learning_starts=256,
-                   gamma=0.95, train_freq=4, target_update_interval=250,
-                   exploration_initial_eps=0.15, exploration_final_eps=0.15,
-                   policy_kwargs=dict(net_arch=[32,32]))
-    # TODO 1.1: Replace None with an SB3 DQN. Give it "MlpPolicy", our env and seed,
-    # TODO 2.1: Try to replace DQN with PPO and see if it does better after training
-    # and unpack options as keyword arguments. Create it once so it retains experience.
-    model = DQN("MlpPolicy", env, seed=seed)
-
-    if model is None:
-        raise NotImplementedError("Set the model two lines above.")
+    options = dict(device="cpu", learning_rate=5e-4, buffer_size=100_000, learning_starts=1000,
+                   batch_size=64, gamma=0.99, train_freq=4, target_update_interval=500,
+                   exploration_fraction=0.3, exploration_initial_eps=1.0, exploration_final_eps=0.05,
+                   policy_kwargs=dict(net_arch=[64, 64]))
+    model = DQN("MlpPolicy", env, seed=seed, **options)
     try:
-        steps_left = steps
-        number_of_blocks = ceil(steps / 1000)
-        for _ in range(number_of_blocks):
-            block_steps = min(1000, steps_left)
-            # TODO 1.2: Replace the exception with a call to the model's learn method.
-            # Use block_steps for total_timesteps; the last block may be shorter. Set
-            # reset_num_timesteps to False so progress continues across blocks.
-            model.learn(total_timesteps=block_steps, reset_num_timesteps=False)
-            steps_left -= block_steps
-
-            # Report on the average performance in the last 20 recently completed games
-            recent = env.history[-20:]
-            if recent:
-                means = np.mean(recent, axis=0)
-                print(f"{model.num_timesteps} steps trained | {steps_left} steps left | last {len(recent)} episodes: "
-                      f"return {means[1]:.2f}, apples {means[2]:.1f}, turns {means[3]:.1f}")
-        # The deployment script reads dqn.zip. The CSV keeps one row per finished game.
+        model.learn(total_timesteps=steps, callback=Progress(env, steps))
         folder.mkdir(parents=True, exist_ok=True)
-        # TODO 2.2: replace the name of the model to be saved once you added PPO above
-        model.save(folder/"dqn.zip")
-        with (folder/"training.csv").open("w", newline="") as f:
+        model.save(folder / "dqn.zip")
+        with (folder / "training.csv").open("w", newline="") as f:
             writer = csv.writer(f)
-            writer.writerow(["training_step","episode_return","apples","turns"])
+            writer.writerow(["training_step", "episode_return", "apples", "turns"])
             writer.writerows(env.history)
         return model, env.history
     finally:
