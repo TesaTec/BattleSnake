@@ -5,6 +5,7 @@ def create_state(request):
 
     board = request["board"]
     you = request["you"]
+    settings = request["game"].get("ruleset", {}).get("settings", {})
 
     return {
         "game_id": request["game"]["id"],
@@ -39,4 +40,6 @@ def create_state(request):
             (hazard["x"], hazard["y"])
             for hazard in board.get("hazards", [])
         ],
+
+        "hazard_damage": settings.get("hazardDamagePerTurn", 14),
     }

@@ -2,7 +2,7 @@ from game import get_legal_moves
 
 
 class Node:
-    def __init__(self, state, parent=None, move=None):
+    def __init__(self, state, parent=None, move=None, untried_moves=None):
         self.state = state
         self.parent = parent
         self.move = move
@@ -12,9 +12,10 @@ class Node:
         self.visits = 0
         self.total_reward = 0.0
 
-        self.untried_moves = get_legal_moves(
-            state,
-            state["you"]
+        self.untried_moves = (
+            get_legal_moves(state, state["you"])
+            if untried_moves is None
+            else list(untried_moves)
         )
 
     def is_fully_expanded(self):

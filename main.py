@@ -22,7 +22,7 @@ import time
 def load_config():
     config_path = os.environ.get(
         "BATTLESNAKE_CONFIG",
-        "configs/baseline.json"
+        "configs/candidate_winner.json"
     )
 
     with open(config_path, "r", encoding="utf-8") as file:
