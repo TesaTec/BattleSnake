@@ -2,7 +2,7 @@ import random
 import numpy as np
 from stable_baselines3 import DQN
 
-MODEL = DQN.load("dqn.zip")
+MODEL = DQN.load("dqn_blackout.zip")
 
 DELTAS = [(0,1), (1,0), (0, -1), (-1, 0)]
 MOVES = ("up", "right", "down", "left")
@@ -110,5 +110,3 @@ def choose_move(state):
     if safe and move not in safe:
         move = random.choice(safe)
     return move
-
-
