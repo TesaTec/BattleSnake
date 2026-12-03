@@ -1,11 +1,19 @@
-FROM python:3.10.6-slim
+# completely vibe coded dockerfile
+FROM python:3.12-slim
 
-# Install app
-COPY . /usr/app
-WORKDIR /usr/app
+WORKDIR /app
 
-# Install dependencies
-RUN pip install --upgrade pip && pip install -r requirements.txt
+# Install Python dependencies
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 
-# Run Battlesnake
-CMD [ "python", "main.py" ]
+# Copy the Battlesnake project
+COPY . .
+
+# Default server configuration
+ENV PORT=8000
+ENV BATTLESNAKE_CONFIG=configs/candidate_winner.json
+
+EXPOSE 8000
+
+CMD ["python", "main.py"]
