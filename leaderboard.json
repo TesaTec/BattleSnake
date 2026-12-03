@@ -1,0 +1,19 @@
+{
+    "champions": [
+        {
+            "id": "champion_a",
+            "config": "configs\\champion_a.json",
+            "score": 73.63059999999997
+        },
+        {
+            "id": "candidate_20261127_221033_14",
+            "config": "configs\\champion_b.json",
+            "score": 85.65480000000001
+        },
+        {
+            "id": "champion_c",
+            "config": "configs\\champion_c.json",
+            "score": 73.63780000000001
+        }
+    ]
+}

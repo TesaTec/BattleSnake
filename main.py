@@ -12,10 +12,23 @@
 
 # import random - old import
 import typing
-from montecarlo import get_best_move
 
+from montecarlo.algorithm import get_best_move 
+import json
+import os
+from pathlib import Path
+import time
 
+def load_config():
+    config_path = os.environ.get(
+        "BATTLESNAKE_CONFIG",
+        "configs/baseline.json"
+    )
 
+    with open(config_path, "r", encoding="utf-8") as file:
+        return json.load(file)
+
+    
 # info is called when you create your Battlesnake on play.battlesnake.com
 # and controls your Battlesnake's appearance
 # TIP: If you open your Battlesnake URL in a browser you should see this data
@@ -46,10 +59,28 @@ def end(game_state: typing.Dict):
 # See https://docs.battlesnake.com/api/example-move for available data
 
 def move(game_state: typing.Dict) -> typing.Dict:
-    next_move = get_best_move(game_state)
-    print(f"MOVE {game_state['turn']}: {next_move}")
-    return {"move": next_move}
+    config = load_config()
 
+    start_time = time.perf_counter()
+    next_move = get_best_move(game_state, config)
+    elapsed_ms = (time.perf_counter() - start_time) * 1000
+
+    metrics_path = os.environ.get("BATTLESNAKE_METRICS")
+
+    if metrics_path:
+        with open(metrics_path, "a", encoding="utf-8") as file:
+            file.write(json.dumps({
+                "turn": game_state["turn"],
+                "snake": game_state["you"]["name"],
+                "elapsed_ms": round(elapsed_ms, 2)
+            }) + "\n")
+
+    print(
+        f"MOVE {game_state['turn']}: {next_move} "
+        f"({elapsed_ms:.2f} ms)"
+    )
+
+    return {"move": next_move}
 # Start server when `python main.py` is run
 if __name__ == "__main__":
     from server import run_server

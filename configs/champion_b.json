@@ -1,0 +1,6 @@
+{
+    "simulations": 246,
+    "max_depth": 16,
+    "exploration_constant": 0.884,
+    "time_limit_ms": 450
+}

@@ -1,1 +1,3 @@
-from .mcts import get_best_move
+from .algorithm import get_best_move
+
+__all__ = ["get_best_move"]
