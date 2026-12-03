@@ -26,7 +26,24 @@ def choose_opponent_moves(state, rng):
         if not snake["alive"] or snake["id"] == state["you"]:
             continue
         moves = get_legal_moves(state, snake["id"])
-        actions[snake["id"]] = rng.choice(moves) if moves else "up"
+        if not moves:
+            actions[snake["id"]] = "up"
+            continue
+
+        food_ranks = _food_route_ranks(state, snake["id"], moves)
+        if food_ranks:
+            best_rank = min(food_ranks.values())
+            actions[snake["id"]] = rng.choice(
+                [move for move in moves if food_ranks.get(move) == best_rank]
+            )
+        elif state.get("food"):
+            actions[snake["id"]] = _choose_rollout_move(
+                dict(state, you=snake["id"]),
+                moves,
+                rng,
+            )
+        else:
+            actions[snake["id"]] = rng.choice(moves)
     return actions
 
 
@@ -149,58 +166,60 @@ def _get_move_space(state, snake_id, move):
     return count_reachable_space(next_state, snake_id), len(next_body)
 
 
-def _advance_player_for_safety(state, snake_id, move):
+def _space_state_priority(state, snake_id):
     snake = get_snake(state, snake_id)
+    if snake is None or not snake["alive"]:
+        return -1, -1
+
+    exits = len(get_legal_moves(state, snake_id))
+    return exits, snake["health"]
+
+
+def _future_space_profile(state, first_move, horizon, beam_width=4):
+    rng = random.Random(0)
+    first_state = advance_state(state, first_move, rng)
+    snake_id = state["you"]
+    snake = get_snake(first_state, snake_id)
     if snake is None or not snake["alive"] or not snake["body"]:
-        return None
+        return 0, 0
 
-    body = [tuple(position) for position in snake["body"]]
-    food = {tuple(position) for position in state.get("food", [])}
-    dx, dy = DIRECTIONS[move]
-    head = (body[0][0] + dx, body[0][1] + dy)
-    ate_food = head in food
-    next_body = [head] + (body if ate_food else body[:-1])
-    next_snake = dict(snake, body=next_body, length=len(next_body))
-    return dict(
-        state,
-        food=[position for position in food if position != head],
-        snakes=[
-            next_snake if other["id"] == snake_id else other
-            for other in state["snakes"]
-        ],
-    )
+    frontier = [first_state]
+    visited_heads = {tuple(snake["body"][0])}
+    survived_depth = 0
 
+    for _ in range(horizon):
+        expanded = {}
+        for current in frontier:
+            current_snake = get_snake(current, snake_id)
+            if current_snake is None or not current_snake["alive"]:
+                continue
+            for move in get_legal_moves(current, snake_id):
+                next_state = advance_state(current, move, rng)
+                next_snake = get_snake(next_state, snake_id)
+                if next_snake is None or not next_snake["alive"]:
+                    continue
+                visited_heads.add(tuple(next_snake["body"][0]))
+                key = repr(
+                    (
+                        [
+                            (other["id"], other["alive"], other["body"], other["health"])
+                            for other in next_state["snakes"]
+                        ],
+                        next_state.get("food", []),
+                    )
+                )
+                expanded[key] = next_state
 
-def _has_survival_continuation(state, snake_id, first_move, steps, state_budget=256):
-    next_state = _advance_player_for_safety(state, snake_id, first_move)
-    if next_state is None:
-        return False
+        if not expanded:
+            break
+        survived_depth += 1
+        frontier = sorted(
+            expanded.values(),
+            key=lambda candidate: _space_state_priority(candidate, snake_id),
+            reverse=True,
+        )[:beam_width]
 
-    stack = [(next_state, steps)]
-    seen = set()
-    explored = 0
-    while stack:
-        current, remaining = stack.pop()
-        if remaining <= 0:
-            return True
-
-        snake = get_snake(current, snake_id)
-        if snake is None or not snake["alive"] or not snake["body"]:
-            continue
-        key = (repr(snake["body"]), repr(current.get("food", [])), remaining)
-        if key in seen:
-            continue
-        seen.add(key)
-        if explored >= state_budget:
-            return None
-        explored += 1
-
-        for move in get_legal_moves(current, snake_id):
-            next_state = _advance_player_for_safety(current, snake_id, move)
-            if next_state is not None:
-                stack.append((next_state, remaining - 1))
-
-    return False
+    return survived_depth, len(visited_heads)
 
 
 def evaluate_state(state):
@@ -253,7 +272,7 @@ def _food_route_ranks(state, snake_id, moves):
     if not food:
         return {}
 
-    snake = get_snake(state, state["you"])
+    snake = get_snake(state, snake_id)
     if snake is None or not snake["body"]:
         return {}
 
@@ -368,27 +387,27 @@ def get_best_move(game_state, config=None):
 
     start_time = time.perf_counter()
     safe_moves = get_safe_moves(state, snake_id)
-    snake = get_snake(state, snake_id)
-    if snake is not None:
-        max_depth = max(max_depth, len(snake["body"]) + 1)
-
     root_moves = safe_moves or legal_moves
-    if snake is not None and snake["body"]:
-        continuation = {
-            move: _has_survival_continuation(
-                state,
-                snake_id,
-                move,
-                len(snake["body"]),
-            )
+    if len(root_moves) > 1:
+        space_profiles = {
+            move: _future_space_profile(state, move, max_depth)
             for move in root_moves
         }
-        if any(result is not False for result in continuation.values()):
-            root_moves = [
-                move
-                for move in root_moves
-                if continuation[move] is not False
-            ]
+        best_depth = max(profile[0] for profile in space_profiles.values())
+        depth_candidates = [
+            move
+            for move in root_moves
+            if space_profiles[move][0] == best_depth
+        ]
+        best_space = max(space_profiles[move][1] for move in depth_candidates)
+        space_floor = math.ceil(best_space * 0.75)
+        open_space_moves = [
+            move
+            for move in depth_candidates
+            if space_profiles[move][1] >= space_floor
+        ]
+        if open_space_moves:
+            root_moves = open_space_moves
 
     root = Node(state, untried_moves=root_moves)
     simulations = 0
