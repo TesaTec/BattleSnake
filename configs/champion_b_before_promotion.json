@@ -1,10 +1,6 @@
 {
     "simulations": 100,
     "max_depth": 30,
-    "food_reward": 10,
     "exploration_constant": 1.414,
-    "time_limit_ms": 450,
-    "death_penalty": -100,
-    "survival_reward": 1,
-    "win_reward": 1000
+    "time_limit_ms": 450
 }
