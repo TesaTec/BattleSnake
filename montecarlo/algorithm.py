@@ -250,19 +250,22 @@ def evaluate_state(state):
         return 1.0
 
     legal_moves = get_legal_moves(state, snake_id)
-    if not legal_moves:
+    if not legal_moves or not get_safe_moves(state, snake_id): 
         return 0.0
-    if not get_safe_moves(state, snake_id):
-        return 0.0
-
-    health_score = max(0, min(snake["health"], 100)) / 100
-    length_score = min(snake["length"] / 20, 1.0)
-    mobility_score = min(len(legal_moves) / 3, 1.0)
 
     reachable = count_reachable_space(state, snake_id)
     if reachable < snake["length"]:
         return 0.0
-    space_score = min(reachable / (snake["length"] * 3), 1.0)
+    # eating is no longer penalised
+    cap = 0.25 * state["width"] * state["height"]
+    space_score = min(reachable / cap, 1.0)
+
+    opp_lens = [s["length"] for s in alive if s["id"] != snake_id]
+    edge = snake["length"] - max(opp_lens)
+    length_score = 0.5 + max(-3, min(3, edge)) / 6
+
+    health_score = max(0, min(snake["health"], 100)) / 100
+    hunger = 1.0 - health_score
 
     food_score = 0.0
     food = state.get("food", [])
@@ -271,16 +274,13 @@ def evaluate_state(state):
         nearest = min(abs(hx - x) + abs(hy - y) for x, y in food)
         food_score = 1.0 / (1.0 + nearest / 5)
 
-    food_eaten_score = min(state.get("_food_eaten", 0) / 2, 1.0)
-    secondary_score = (
-        0.05 * health_score
-        + 0.025 * length_score
-        + 0.075 * mobility_score
-        + 0.45 * food_score
-        + 0.40 * food_eaten_score
+    reward = (
+        0.55 * space_score
+        + 0.20 * length_score
+        + 0.10 * health_score
+        + 0.10 * food_score * (0.3 + 0.7 * hunger)
     )
-    space_priority = 1 / (4 * max(1, snake["length"]))
-    reward = (space_score + space_priority * secondary_score) / (1 + space_priority)
+    
     return max(0.0, min(reward, 1.0))
 
 
