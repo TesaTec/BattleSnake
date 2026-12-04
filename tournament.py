@@ -31,7 +31,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent
 CONFIG_DIR = ROOT / "configs"
 CANDIDATE_DIR = CONFIG_DIR / "evolution_candidates"
-GAME_DIR = ROOT / "tournament_games"
+GAME_DIR = ROOT / "tournament_games" 
 LEADERBOARD_PATH = ROOT / "leaderboard.json"
 
 PORTS = [8000, 8001, 8002, 8003]
@@ -51,10 +51,10 @@ FINAL_GAMES = 100
 SCREEN_KEEP = 5
 SHORTLIST_KEEP = 3
 
-SIMULATION_RANGE = (50, 400)
-DEPTH_RANGE = (10, 70)
+SIMULATION_RANGE = (50, 180)
+DEPTH_RANGE = (10, 25)
 EXPLORATION_RANGE = (0.4, 2.5)
-P95_LIMIT_MS = 400.0 # hvis den gennerelle responstid for 95% af træk er over dette, så er kandidaten for langsom.
+P95_LIMIT_MS = 500.0 # hvis den gennerelle responstid for 95% af træk er over dette, så er kandidaten for langsom.
 ABSOLUTE_LIMIT_MS = 600.0 # hvis bare et move tager længere tid end dette, så er kandidaten for langsom.
 CLI_TIMEOUT_MS = 5000 # hvor lang tid skal CLI'en vente på et svar fra serverne, før den fejler. har intet med en enkelt slange at gøre
 CLI_PROCESS_TIMEOUT_SECONDS = 90
@@ -267,13 +267,16 @@ def rank_key(result: dict[str, Any]) -> tuple[float, float, int, float]:
 
 def mutate(parent: dict[str, Any], rng: random.Random) -> dict[str, Any]:
     return {
-        "simulations": max(50, min(400, round(parent.get("simulations", 100) * rng.uniform(0.75, 1.30)))),
-        "max_depth": max(10, min(70, round(parent.get("max_depth", 30) * rng.uniform(0.75, 1.30)))),
+        "simulations": max(SIMULATION_RANGE[0], min(SIMULATION_RANGE[1],
+            round(parent.get("simulations", 100) * rng.uniform(0.75, 1.30)))),
+
+        "max_depth": max(DEPTH_RANGE[0], min(DEPTH_RANGE[1],
+            round(parent.get("max_depth", 15) * rng.uniform(0.75, 1.30)))),
         "exploration_constant": round(
             max(0.4, min(2.5, parent.get("exploration_constant", 1.414) + rng.gauss(0, 0.25))),
             3,
         ),
-        "time_limit_ms": 450,
+        "time_limit_ms": 200,
     }
 
 
@@ -283,10 +286,10 @@ def generate_candidates(champions: list[dict[str, Any]], rng: random.Random) -> 
     for i in range(20):
         if i % 7 == 6:
             config = {
-                "simulations": rng.randint(50, 400),
-                "max_depth": rng.randint(10, 70),
+                "simulations": rng.randint(*SIMULATION_RANGE),
+                "max_depth": rng.randint(*DEPTH_RANGE),
                 "exploration_constant": round(rng.uniform(0.4, 2.5), 3),
-                "time_limit_ms": 450,
+                "time_limit_ms": 200,
             }
         else:
             config = mutate(rng.choice(parents), rng)

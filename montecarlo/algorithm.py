@@ -7,6 +7,8 @@ from game import create_state, simulate_turn, get_legal_moves
 from game.movement import DIRECTIONS
 from .node import Node
 
+SPACE_PROFILE_HORIZON = 12
+
 
 def get_snake(state, snake_id):
     return next((s for s in state["snakes"] if s["id"] == snake_id), None)
@@ -138,14 +140,14 @@ def get_safe_moves(state, snake_id):
     safe_moves = []
 
     for move in get_legal_moves(state, snake_id):
-        reachable, required = _get_move_space(state, snake_id, move)
+        reachable, required = get_move_space(state, snake_id, move)
         if reachable >= required:
             safe_moves.append(move)
 
     return safe_moves
 
 
-def _get_move_space(state, snake_id, move):
+def get_move_space(state, snake_id, move):
     snake = get_snake(state, snake_id)
     if snake is None or not snake["alive"] or not snake["body"]:
         return 0, 0
@@ -166,7 +168,7 @@ def _get_move_space(state, snake_id, move):
     return count_reachable_space(next_state, snake_id), len(next_body)
 
 
-def _space_state_priority(state, snake_id):
+def space_state_priority(state, snake_id):
     snake = get_snake(state, snake_id)
     if snake is None or not snake["alive"]:
         return -1, -1
@@ -175,9 +177,15 @@ def _space_state_priority(state, snake_id):
     return exits, snake["health"]
 
 
-def _future_space_profile(state, first_move, horizon, beam_width=4):
+def future_space_profile(state, first_move, horizon, beam_width=2, deadline=None):
+    if deadline is not None and time.perf_counter() >= deadline:
+        return None
+
     rng = random.Random(0)
     first_state = advance_state(state, first_move, rng)
+    if deadline is not None and time.perf_counter() >= deadline:
+        return None
+
     snake_id = state["you"]
     snake = get_snake(first_state, snake_id)
     if snake is None or not snake["alive"] or not snake["body"]:
@@ -188,12 +196,21 @@ def _future_space_profile(state, first_move, horizon, beam_width=4):
     survived_depth = 0
 
     for _ in range(horizon):
+        if deadline is not None and time.perf_counter() >= deadline:
+            return None
+
         expanded = {}
         for current in frontier:
+            if deadline is not None and time.perf_counter() >= deadline:
+                return None
+
             current_snake = get_snake(current, snake_id)
             if current_snake is None or not current_snake["alive"]:
                 continue
             for move in get_legal_moves(current, snake_id):
+                if deadline is not None and time.perf_counter() >= deadline:
+                    return None
+
                 next_state = advance_state(current, move, rng)
                 next_snake = get_snake(next_state, snake_id)
                 if next_snake is None or not next_snake["alive"]:
@@ -215,7 +232,7 @@ def _future_space_profile(state, first_move, horizon, beam_width=4):
         survived_depth += 1
         frontier = sorted(
             expanded.values(),
-            key=lambda candidate: _space_state_priority(candidate, snake_id),
+            key=lambda candidate: space_state_priority(candidate, snake_id),
             reverse=True,
         )[:beam_width]
 
@@ -349,9 +366,11 @@ def _choose_rollout_move(state, moves, rng):
     return rng.choice([move for move in moves if distances[move] == nearest])
 
 
-def rollout(state, rng, max_depth):
+def rollout(state, rng, max_depth, deadline=None):
     current = state
     for _ in range(max_depth):
+        if deadline is not None and time.perf_counter() >= deadline:
+            return None
         if is_terminal(current):
             break
         moves = get_safe_moves(current, current["you"])
@@ -360,6 +379,8 @@ def rollout(state, rng, max_depth):
             if not moves:
                 break
         current = advance_state(current, _choose_rollout_move(current, moves, rng), rng)
+    if deadline is not None and time.perf_counter() >= deadline:
+        return None
     return evaluate_state(current)
 
 
@@ -371,11 +392,13 @@ def backpropagate(node, reward):
 
 
 def get_best_move(game_state, config=None):
+    start_time = time.perf_counter()
     config = config or {}
     simulations_limit = max(1, int(config.get("simulations", 100)))
     max_depth = max(1, int(config.get("max_depth", 30)))
     exploration_constant = float(config.get("exploration_constant", 1.414))
     time_limit_ms = max(1.0, float(config.get("time_limit_ms", 350)))
+    deadline = start_time + time_limit_ms / 1000
 
     state = create_state(game_state) if "board" in game_state else game_state
     rng = random.Random()
@@ -385,35 +408,45 @@ def get_best_move(game_state, config=None):
     if not legal_moves:
         return "up"
 
-    start_time = time.perf_counter()
     safe_moves = get_safe_moves(state, snake_id)
     root_moves = safe_moves or legal_moves
-    if len(root_moves) > 1:
-        space_profiles = {
-            move: _future_space_profile(state, move, max_depth)
-            for move in root_moves
-        }
-        best_depth = max(profile[0] for profile in space_profiles.values())
-        depth_candidates = [
-            move
-            for move in root_moves
-            if space_profiles[move][0] == best_depth
-        ]
-        best_space = max(space_profiles[move][1] for move in depth_candidates)
-        space_floor = math.ceil(best_space * 0.75)
-        open_space_moves = [
-            move
-            for move in depth_candidates
-            if space_profiles[move][1] >= space_floor
-        ]
-        if open_space_moves:
-            root_moves = open_space_moves
+    food_ranks = _food_route_ranks(state, snake_id, root_moves)
+    if len(root_moves) > 1 and time.perf_counter() < deadline:
+        space_horizon = min(max_depth, SPACE_PROFILE_HORIZON)
+        space_profiles = {}
+        for move in root_moves:
+            profile = future_space_profile(
+                state,
+                move,
+                space_horizon,
+                deadline=deadline,
+            )
+            if profile is None:
+                break
+            space_profiles[move] = profile
+
+        if len(space_profiles) == len(root_moves):
+            best_depth = max(profile[0] for profile in space_profiles.values())
+            depth_candidates = [
+                move
+                for move in root_moves
+                if space_profiles[move][0] == best_depth
+            ]
+            best_space = max(space_profiles[move][1] for move in depth_candidates)
+            space_floor = math.ceil(best_space * 0.75)
+            open_space_moves = [
+                move
+                for move in depth_candidates
+                if space_profiles[move][1] >= space_floor
+            ]
+            if open_space_moves:
+                root_moves = open_space_moves
 
     root = Node(state, untried_moves=root_moves)
     simulations = 0
 
     while simulations < simulations_limit:
-        if (time.perf_counter() - start_time) * 1000 >= time_limit_ms:
+        if time.perf_counter() >= deadline:
             break
 
         node = root
@@ -441,30 +474,26 @@ def get_best_move(game_state, config=None):
             node.children.append(child)
             node = child
 
-        reward = rollout(node.state, rng, max_depth)
+        reward = rollout(node.state, rng, max_depth, deadline)
+        if reward is None or time.perf_counter() >= deadline:
+            break
         backpropagate(node, reward)
         simulations += 1
 
     if not root.children:
-        food_ranks = _food_route_ranks(state, snake_id, root_moves)
-        if food_ranks:
-            return min(food_ranks, key=lambda move: food_ranks[move])
-        return max(
-            legal_moves,
-            key=lambda move: _get_move_space(state, snake_id, move)[0],
-        )
+        food_candidates = [move for move in root_moves if move in food_ranks]
+        if food_candidates:
+            return min(food_candidates, key=lambda move: food_ranks[move])
+        return root_moves[0]
 
     viable_children = [
         child for child in root.children if child.average_reward() > 0
     ]
     if not viable_children:
-        food_ranks = _food_route_ranks(state, snake_id, root_moves)
-        if food_ranks:
-            return min(food_ranks, key=lambda move: food_ranks[move])
-        return max(
-            legal_moves,
-            key=lambda move: _get_move_space(state, snake_id, move)[0],
-        )
+        food_candidates = [move for move in root_moves if move in food_ranks]
+        if food_candidates:
+            return min(food_candidates, key=lambda move: food_ranks[move])
+        return root_moves[0]
 
     best_reward = max(child.average_reward() for child in viable_children)
     root_snake = get_snake(state, snake_id)
@@ -473,11 +502,6 @@ def get_best_move(game_state, config=None):
     health = root_snake["health"] if root_snake is not None else 100
     tile_reward = 1 / (3 * snake_length * (1 + space_priority))
     reward_tolerance = tile_reward if health <= 50 else tile_reward / 2
-    food_ranks = _food_route_ranks(
-        state,
-        snake_id,
-        root_moves,
-    )
     children_by_move = {child.move: child for child in viable_children}
     food_candidates = [
         move
