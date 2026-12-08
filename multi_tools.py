@@ -3,11 +3,12 @@ from contextlib import closing
 import json
 import numpy as np
 import hisss
-from hisss_tools import TURN_LIMIT, seed_native
+from hisss_tools import TURN_LIMIT, seed_native, DELTAS
 from astar_agent import astar_move
 
 NUM_PLAYERS = 4
-WIN_REWARD = 1.0
+WIN_REWARD = 10.0
+KILL_REWARD = 5.0   # bonus for each enemy snake that dies by running into us
 
 
 def new_multi_game(seed):
@@ -28,17 +29,67 @@ def step_vs_astar(game, action):
     Player 0 must be alive when this is called (the env ends the episode on death).
     """
     old_len = game.player_lengths()[0]
+
+    # Pick a move for every snake that is still alive.
+    # For each enemy we also remember which cell it is about to move into,
+    # so after the move we can check whether it ran into us.
     actions = []
+    enemy_next_cell = {}
     for p in game.players_at_turn():        # sorted; this is the order step() expects
-        actions.append(int(action) if p == 0 else astar_move(board_of(game, p)))
+        if p == 0:
+            actions.append(int(action))
+        else:
+            enemy_move = astar_move(board_of(game, p))
+            actions.append(enemy_move)
+            head_x, head_y = game.player_pos(p)[0]
+            dx, dy = DELTAS[enemy_move]
+            enemy_next_cell[p] = (int(head_x) + dx, int(head_y) + dy)
     _, done, _ = game.step(tuple(actions))
 
     if not game.is_player_alive(0):         # includes head-to-head double kills
-        return -1.0, True, 0
+        return -10.0, True, 0
     ate = int(game.player_lengths()[0] > old_len)
+
+    # Count our kills: an enemy that died this turn after moving into a cell
+    # that belongs to our snake. Either it hit our body, or it lost a
+    # head-to-head against us. Enemies dying in other ways do not count.
+    our_cells = set()
+    for x, y in game.player_pos(0):
+        our_cells.add((int(x), int(y)))
+    kills = 0
+    for p, cell in enemy_next_cell.items():
+        if not game.is_player_alive(p) and cell in our_cells:
+            kills += 1
+
+    reward = KILL_REWARD * kills
     if done:                                # we are alive and everyone else is dead
-        return WIN_REWARD, True, ate
-    return (1.0 if ate else -0.01), False, ate
+        return reward + WIN_REWARD, True, ate
+    if ate:
+        reward += 1.0
+    else:
+        reward -= 0.01                      # small cost for every turn without an apple
+    return reward, False, ate
+
+
+def evaluate_multi(policy, games=200):
+    """Play test games and return one (won, turns, apples, return) row per game.
+
+    policy(game) -> action for player 0. The games always use the same seeds,
+    so every trained agent (any seed, DQN or PPO) is tested on the exact same games.
+    """
+    results = []
+    for i in range(games):
+        with closing(new_multi_game(10_000_000 + i)) as game:
+            apples, total, won = 0, 0., 0
+            while game.turns_played < TURN_LIMIT:
+                reward, terminated, ate = step_vs_astar(game, policy(game))
+                apples += ate
+                total += reward
+                if terminated:              # we died, or we are the last snake alive
+                    won = int(game.is_player_alive(0))
+                    break
+            results.append((won, game.turns_played, apples, total))
+    return results
 
 
 def replay_multi(policy, seed, gif, title):
@@ -66,7 +117,8 @@ def replay_multi(policy, seed, gif, title):
                     draw.rectangle(tile(x, y), fill=colors[p])
                 draw.rectangle(tile(*body[0]), fill="#ffe193")
             draw.text((12, 480), f"Turn {turn} | Apples {apples} | Return {total:.2f}" +
-                      ("" if live else " | eliminated"), fill="#15243b")
+                      (" | eliminated" if not live else " | won" if game.is_terminal() else ""),
+                      fill="#15243b")
             frames.append(im)
             if not live or turn == TURN_LIMIT or game.is_terminal():
                 break

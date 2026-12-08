@@ -13,7 +13,7 @@ import gymnasium as gym
 import numpy as np
 from stable_baselines3 import DQN
 from hisss_tools import DELTAS, TURN_LIMIT, new_game, board, advance, replay, TURN_LIMIT
-from multi_tools import new_multi_game, board_of, step_vs_astar, replay_multi
+from multi_tools import new_multi_game, board_of, step_vs_astar, replay_multi, evaluate_multi
 
 def flood_fill(start, blocked, w, h):
     seen, stack = {start}, [start]
@@ -145,7 +145,9 @@ class SoloEnv(gym.Env):
         # Both endings finish an episode. Only death rules out future rewards;
         # at the artificial turn limit DQN can still use the final board's Q-value.
         if dead or capped:
-            self.history.append((self.steps, self.score, self.apples, turns))
+            # step_vs_astar also ends the game when we are the last snake alive: that is a win.
+            won = dead and self.game.is_player_alive(0)
+            self.history.append((self.steps, self.score, self.apples, turns, int(won)))
         # After death, seven zeros keep the expected shape; there is no next decision.
         # todo: update the shape (first parameter) to match whatever you return in prepare_observations
         obs = np.zeros(18, np.float32) if dead else prepare_observation(board_of(self.game, 0))
@@ -169,7 +171,8 @@ class Progress(BaseCallback):
             if recent:
                 m = np.mean(recent, axis=0)
                 print(f"{self.num_timesteps}/{self.total} | eps {self.model.exploration_rate:.2f} | "
-                      f"last {len(recent)}: return {m[1]:.2f}, apples {m[2]:.1f}, turns {m[3]:.1f}")
+                      f"last {len(recent)}: return {m[1]:.2f}, apples {m[2]:.1f}, turns {m[3]:.1f}, "
+                      f"win rate {m[4]:.0%}")
         return True
 
 def train(seed, steps, folder):
@@ -199,34 +202,74 @@ def train(seed, steps, folder):
         model.save(folder / "dqn.zip")
         with (folder / "training.csv").open("w", newline="") as f:
             writer = csv.writer(f)
-            writer.writerow(["training_step", "episode_return", "apples", "turns"])
+            writer.writerow(["training_step", "episode_return", "apples", "turns", "won"])
             writer.writerows(env.history)
+        evaluate(model, folder)
         return model, env.history
     finally:
         env.close()
 
 
+def evaluate(model, folder, games=200):
+    """Test the trained agent without any random moves and report its real win rate.
+
+    Training games include exploration, so they understate how good the agent is.
+    Here it always picks its best move. Results are saved to evaluation.csv.
+    """
+    def greedy(game):
+        action, _ = model.predict(prepare_observation(board_of(game, 0)), deterministic=True)
+        return int(action)
+    results = evaluate_multi(greedy, games)
+    with (folder / "evaluation.csv").open("w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["won", "turns", "apples", "episode_return"])
+        writer.writerows(results)
+    win_rate, turns = np.mean(results, axis=0)[:2]
+    margin = 1.96 * np.sqrt(win_rate * (1 - win_rate) / games)   # 95% confidence interval
+    print(f"Greedy test over {games} games: win rate {win_rate:.1%} ± {margin:.1%}, "
+          f"mean turns {turns:.0f}")
+
+
 def visualize(model, history, folder, seed):
     """See how training progressed, then watch what the agent learned.
 
-    1. In training.png each dot is a completed game, placed at the training step
-       where it ended. The line averages up to 20 games to make the trend visible.
+    1. In training.png each faint dot is a completed game, placed at the training
+       step where it ended. The games are split into up to 100 groups (at least
+       20 games each) along the run; the line is each group's mean and the band
+       holds its middle 50%. Win rate is the share of each group's games where
+       our snake was the last one alive.
     2. In greedy.gif we play one game. Now we always choose a move with
        the highest predicted Q-value. There are no random exploration moves or
        weight updates, so this replay can look different from the training games
        and should usually perform better.
     """
     import matplotlib.pyplot as plt
-    fig, axes = plt.subplots(1, 3, figsize=(10,3), layout="constrained")
-    for col, (ax, label) in enumerate(zip(axes, ["Return","Apples","Turns"]), start=1):
-        if history:
-            data = np.array(history)
-            w = min(20, len(data))
-            ax.scatter(data[:,0], data[:,col], s=3, alpha=0.2)
-            ax.plot(data[w-1:,0], np.convolve(data[:,col], np.ones(w)/w, "valid"))
-        ax.set(xlabel="Training steps", ylabel=label)
-    fig.suptitle("Exploratory training episodes and trailing mean (up to 20 episodes)")
-    fig.savefig(folder/"training.png", dpi=130)
+    from matplotlib.ticker import EngFormatter
+    data = np.array(history)
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4.2), layout="constrained")
+    for ax, col, label in zip(axes, [3, 4], ["Turns", "Win rate (%)"]):  # columns in history
+        if len(data):
+            groups = np.array_split(data, max(1, min(100, len(data) // 20)))  # >= 20 games each
+            x = [g[:, 0].mean() for g in groups]
+            if label != "Win rate (%)":  # a single win is just 0 or 1, so skip dots and band there
+                # Fainter dots the more games there are, so they don't merge into a solid blob.
+                ax.scatter(data[:, 0], data[:, col], s=2, lw=0, color="#84b9f3",
+                           alpha=float(np.clip(2000 / len(data), 0.03, 0.4)), rasterized=True)
+                lo, hi = np.array([np.percentile(g[:, col], [25, 75]) for g in groups]).T
+                ax.fill_between(x, lo, hi, color="#257de0", alpha=0.3, lw=0, label="Middle 50% of games")
+            scale = 100 if label == "Win rate (%)" else 1
+            ax.plot(x, [scale * g[:, col].mean() for g in groups], color="#0f4a96", lw=2, label="Mean")
+            ax.set_ylim(bottom=0 if scale == 100 else None)
+        ax.set_title(label, loc="left", fontweight="bold")
+        ax.set_xlabel("Training steps")
+        ax.xaxis.set_major_formatter(EngFormatter(sep=""))
+        ax.grid(axis="y", color="#e5e5e5")
+        ax.set_axisbelow(True)
+        ax.spines[["top", "right"]].set_visible(False)
+    if len(data):
+        axes[0].legend(loc="upper left", frameon=False)
+    fig.suptitle(f"Training progress over {len(data)} exploratory games (dots are single games)")
+    fig.savefig(folder/"training.png", dpi=150)
     plt.close(fig)
     def greedy(game):
         action, _ = model.predict(prepare_observation(board_of(game, 0)), deterministic=True)
