@@ -2,5 +2,15 @@
     "simulations": 246,
     "max_depth": 16,
     "exploration_constant": 0.884,
-    "time_limit_ms": 300
+    "time_limit_ms": 300,
+    "blackout": {
+        "memory": true,
+        "samples": 1,
+        "view_distance": 5,
+        "view_metric": "chebyshev",
+        "hidden_aware": true,
+        "ghost_horizon": 15,
+        "ghost_tries": 8,
+        "num_opponents": 3
+    }
 }

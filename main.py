@@ -13,7 +13,8 @@
 # import random - old import
 import typing
 
-from montecarlo.algorithm import get_best_move 
+#from montecarlo.algorithm import get_best_move 
+from montecarlo.blackout import get_best_move_blackout
 import json
 import os
 from pathlib import Path
@@ -62,7 +63,8 @@ def move(game_state: typing.Dict) -> typing.Dict:
     config = load_config()
 
     start_time = time.perf_counter()
-    next_move = get_best_move(game_state, config)
+    #next_move = get_best_move(game_state, config)
+    next_move = get_best_move_blackout(game_state, config)
     elapsed_ms = (time.perf_counter() - start_time) * 1000
 
     metrics_path = os.environ.get("BATTLESNAKE_METRICS")

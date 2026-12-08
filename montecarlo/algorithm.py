@@ -19,7 +19,11 @@ def is_terminal(state):
     if snake is None or not snake["alive"]:
         return True
     alive = [s for s in state["snakes"] if s["alive"]]
-    return len(alive) <= 1 or not get_legal_moves(state, state["you"])
+    # BLACKOUT: hidden opponents, så man ikke kun vinder ved at være den eneste synlige slange
+    if len(alive) <= 1 and not state.get("hidden_opponents", 0):
+        return True
+    return not get_legal_moves(state, state["you"])
+    
 
 
 def choose_opponent_moves(state, rng):
@@ -48,7 +52,6 @@ def choose_opponent_moves(state, rng):
             actions[snake["id"]] = rng.choice(moves)
     return actions
 
-
 def advance_state(state, our_move, rng):
     actions = choose_opponent_moves(state, rng)
     move = our_move if our_move in DIRECTIONS else "up"
@@ -64,15 +67,22 @@ def advance_state(state, our_move, rng):
         tuple(position) for position in state.get("food", [])
     }
 
-    next_state = simulate_turn(state, actions)
-    next_snake = get_snake(next_state, state["you"])
     food_eaten = state.get("_food_eaten", 0)
+
+    next_state = simulate_turn(state, actions)
+
+    # BLACKOUT: preserve hidden opponent count
+    if "hidden_opponents" in state:
+        next_state["hidden_opponents"] = state["hidden_opponents"]
+
+    next_snake = get_snake(next_state, state["you"])
     if ate_food and next_snake is not None and next_snake["alive"]:
         food_eaten += 1
+
     next_state["_food_eaten"] = food_eaten
     return next_state
 
-
+    
 def select_child(node, exploration_constant):
     best_child = node.children[0]
     best_score = float("-inf")
@@ -246,7 +256,8 @@ def evaluate_state(state):
         return 0.0
 
     alive = [s for s in state["snakes"] if s["alive"]]
-    if len(alive) == 1:
+    # BLACKOUT: only win if no opponents are hidden
+    if len(alive) == 1 and not state.get("hidden_opponents", 0):
         return 1.0
 
     legal_moves = get_legal_moves(state, snake_id)
@@ -261,7 +272,8 @@ def evaluate_state(state):
     space_score = min(reachable / cap, 1.0)
 
     opp_lens = [s["length"] for s in alive if s["id"] != snake_id]
-    edge = snake["length"] - max(opp_lens)
+    # BLACKOUT: opp_lens is empty
+    edge = snake["length"] - max(opp_lens) if opp_lens else 0
     length_score = 0.5 + max(-3, min(3, edge)) / 6
 
     health_score = max(0, min(snake["health"], 100)) / 100
