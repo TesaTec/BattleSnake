@@ -1,10 +1,10 @@
 """Learn which direction to move in solo Battlesnake by playing games in HISSS.
-
 Run: python dqn_train.py --seed 0 --steps 20000
 Complete the two marked steps in train(). All other code in this file is supplied.
 Deep reinforcement learning is pretty easy to do,
 once you figured out the state representation and the rewards.
 """
+
 import argparse
 import copy
 import csv
@@ -15,9 +15,7 @@ import gymnasium as gym
 import numpy as np
 from stable_baselines3 import PPO
 from hisss_tools import DELTAS, TURN_LIMIT, new_game, board, advance, replay, TURN_LIMIT
-from multi_tools import new_multi_game, board_of, step_vs_astar, replay_multi, NUM_PLAYERS
-from hisss_tools import DELTAS,TURN_LIMIT
-from multi_tools import new_multi_game, board_of, step_vs_astar, replay_multi
+from multi_tools import new_multi_game, board_of, step_vs_astar, replay_multi, NUM_PLAYERS, evaluate_multi
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.vec_env import SubprocVecEnv
 
@@ -155,6 +153,9 @@ class SoloEnv(gym.Env):
         self.game, self.history, self.steps = None, [], 0
         self.pool = deque(maxlen=POOL_SIZE)  # frozen earlier copies of our network
 
+    def add_to_pool(self, policy):
+        self.pool.append(policy)
+
     def reset(self, *, seed=None, options=None):
         """Start a new episode and return (first observation, extra info)."""
         super().reset(seed=seed)
@@ -188,7 +189,7 @@ class SoloEnv(gym.Env):
         # After death, seven zeros keep the expected shape; there is no next decision.
         # todo: update the shape (first parameter) to match whatever you return in prepare_observations
         obs = np.zeros(OBS_SIZE, np.float32) if dead else prepare_observation(board_of(self.game, 0))
-        return obs, reward, dead, capped, {}
+        return obs, reward, dead, capped, info
 
     def close(self):
         if self.game is not None:
@@ -222,7 +223,8 @@ class Progress(BaseCallback):
     def _on_rollout_end(self):
         # PPO has just played a rollout and is about to update the network: freeze a copy
         # now (right after an update, deepcopy fails), so later games can use it as an opponent.
-        self.env.pool.append(copy.deepcopy(self.model.policy))
+        # The envs run in subprocesses, so each one adds the copy to its own pool.
+        self.training_env.env_method("add_to_pool", copy.deepcopy(self.model.policy))
 
 
 
@@ -298,6 +300,46 @@ def visualize(model, history, folder, seed):
     replay_multi(greedy, seed+1000000, folder/"greedy.gif", "PPO: greedy replay")
 
 
+def test(model, seed, steps, games=200):
+    """Play the same fixed test games against three A* snakes and log the result.
+
+    Every run adds one row to results/tests.csv (a rerun of the same seed and steps
+    replaces its old point in the graph). results/tests.png then shows the win rate
+    of every run so far against its number of training steps, one line per seed.
+    """
+    import matplotlib.pyplot as plt
+    def greedy(game):
+        action, _ = model.predict(prepare_observation(board_of(game, 0)), deterministic=True)
+        return int(action)
+    results = np.array(evaluate_multi(greedy, games))  # rows: won, turns, apples, return
+    win_rate, turns, apples = results[:, 0].mean(), results[:, 1].mean(), results[:, 2].mean()
+    print(f"Test vs A*: win rate {win_rate:.0%} over {games} games, turns {turns:.1f}, apples {apples:.1f}")
+
+    log = Path("results") / "tests.csv"
+    new_file = not log.exists()
+    with log.open("a", newline="") as f:
+        writer = csv.writer(f)
+        if new_file:
+            writer.writerow(["seed", "steps", "win_rate", "turns", "apples"])
+        writer.writerow([seed, steps, win_rate, turns, apples])
+
+    with log.open() as f:
+        latest = {(int(r["seed"]), int(r["steps"])): 100 * float(r["win_rate"]) for r in csv.DictReader(f)}
+    fig, ax = plt.subplots(figsize=(6, 4), layout="constrained")
+    for s in sorted({s for s, _ in latest}):
+        points = sorted((n, w) for (s2, n), w in latest.items() if s2 == s)
+        ax.plot(*zip(*points), marker="o", label=f"seed {s}")
+    ax.set_title(f"Win rate against 3 A* snakes ({games} test games per run)", loc="left", fontweight="bold")
+    ax.set_xlabel("Training steps")
+    ax.set_ylabel("Win rate (%)")
+    ax.set_ylim(0, 100)
+    ax.grid(axis="y", color="#e5e5e5")
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.legend(frameon=False)
+    fig.savefig(Path("results") / "tests.png", dpi=150)
+    plt.close(fig)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--steps", type=int, default=20000)
@@ -309,3 +351,4 @@ if __name__ == "__main__":
     folder = Path("results")/f"ppo_seed{args.seed}_steps{args.steps}"
     model, history = train(args.seed, args.steps, folder)
     visualize(model, history, folder, args.seed)
+    test(model, args.seed, args.steps)
