@@ -11,8 +11,7 @@ COPY requirements.txt .
 RUN pip install -r requirements.txt
 
 # Application code and model
-COPY main.py server.py DQN_agent.py dqn.zip ./
-
+COPY main.py server.py DQN_agent.py ppo.zip ./
 # Run as a non-root user
 RUN useradd --create-home snake
 USER snake

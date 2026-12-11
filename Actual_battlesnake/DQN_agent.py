@@ -1,8 +1,8 @@
 import random
 import numpy as np
-from stable_baselines3 import DQN
+from stable_baselines3 import PPO
 
-MODEL = DQN.load("dqn_blackout.zip")
+MODEL = PPO.load("ppo")
 
 DELTAS = [(0,1), (1,0), (0, -1), (-1, 0)]
 MOVES = ("up", "right", "down", "left")

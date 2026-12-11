@@ -31,7 +31,8 @@ def flood_fill(start, blocked, w, h):
     return len(seen)
 
 APPLES = 3                  # how many of the nearest apples the network sees
-OBS_SIZE = 16 + 2 * APPLES  # number of values prepare_observation returns
+ENEMIES = 3                 # how many of the nearest enemy snakes the network sees
+OBS_SIZE = 16 + 2 * APPLES + 3 * ENEMIES  # number of values prepare_observation returns
 
 
 def prepare_observation(state):
@@ -106,6 +107,14 @@ def prepare_observation(state):
         more_apples += [(f["x"] - x) / (b["width"] - 1), (f["y"] - y) / (b["height"] - 1)]
     more_apples += [0.0] * (2 * (APPLES - 1) - len(more_apples))
 
+    enemies = sorted((sn for sn in b["snakes"] if sn["id"] != s["id"]),
+                     key=lambda sn: (abs(sn["head"]["x"]-x)+abs(sn["head"]["y"]-y), sn["head"]["x"], sn["head"]["y"]))
+    near_enemies = []
+    for sn in enemies[:ENEMIES]:
+        near_enemies += [(sn["head"]["x"] - x) / (b["width"] - 1), (sn["head"]["y"] - y) / (b["height"] - 1),
+                         float(np.clip((sn["length"] - s["length"]) / 10, -1, 1))]
+    near_enemies += [0.0] * (3 * ENEMIES - len(near_enemies))
+
     def contested(f):
         mine = abs(f["x"] - x) + abs(f["y"] - y)
         for sn in b["snakes"]:
@@ -123,7 +132,8 @@ def prepare_observation(state):
                      float(bool(b["food"]) and contested(food)),
                      s["length"] / board_size,
                      n_enemies / 3,
-                     *more_apples], dtype=np.float32)
+                     *more_apples,
+                     *near_enemies], dtype=np.float32)
 
 
 # Self-play: PPO freezes a copy of the network after every rollout (2048 moves).
@@ -234,10 +244,10 @@ def train(seed, steps, folder):
     import torch
     torch.set_num_threads(1)
     env = make_vec_env(SoloEnv, n_envs=N_ENVS, seed=seed, vec_env_cls=SubprocVecEnv)
-    options = dict(device="cpu", learning_rate=5e-4,
+    options = dict(device="cpu", learning_rate=lambda p: 3e-4 * p,
                    n_steps=256, batch_size=256,   # rollout = 256 * 8 = 2048
                    gamma=0.999, gae_lambda=0.95, clip_range=0.2, ent_coef=0.01,
-                   policy_kwargs=dict(net_arch=[64, 64]))
+                   policy_kwargs=dict(net_arch=[256, 256]))
     model = PPO("MlpPolicy", env, seed=seed, **options)
     progress = Progress(steps)
     try:
@@ -303,9 +313,9 @@ def visualize(model, history, folder, seed):
 def test(model, seed, steps, games=200):
     """Play the same fixed test games against three A* snakes and log the result.
 
-    Every run adds one row to results/tests.csv (a rerun of the same seed and steps
-    replaces its old point in the graph). results/tests.png then shows the win rate
-    of every run so far against its number of training steps, one line per seed.
+    Every run adds one row to results/tests.csv. results/tests_seed<seed>.png then shows
+    the win rate of every run with this seed so far against its number of training steps
+    (a rerun of the same seed and steps replaces its old point).
     """
     import matplotlib.pyplot as plt
     def greedy(game):
@@ -324,19 +334,18 @@ def test(model, seed, steps, games=200):
         writer.writerow([seed, steps, win_rate, turns, apples])
 
     with log.open() as f:
-        latest = {(int(r["seed"]), int(r["steps"])): 100 * float(r["win_rate"]) for r in csv.DictReader(f)}
+        latest = {int(r["steps"]): 100 * float(r["win_rate"])
+                  for r in csv.DictReader(f) if int(r["seed"]) == seed}
     fig, ax = plt.subplots(figsize=(6, 4), layout="constrained")
-    for s in sorted({s for s, _ in latest}):
-        points = sorted((n, w) for (s2, n), w in latest.items() if s2 == s)
-        ax.plot(*zip(*points), marker="o", label=f"seed {s}")
-    ax.set_title(f"Win rate against 3 A* snakes ({games} test games per run)", loc="left", fontweight="bold")
+    ax.plot(*zip(*sorted(latest.items())), marker="o", color="#0f4a96")
+    ax.set_title(f"Seed {seed}: win rate against 3 A* snakes ({games} test games per run)",
+                 loc="left", fontweight="bold")
     ax.set_xlabel("Training steps")
     ax.set_ylabel("Win rate (%)")
     ax.set_ylim(0, 100)
     ax.grid(axis="y", color="#e5e5e5")
     ax.spines[["top", "right"]].set_visible(False)
-    ax.legend(frameon=False)
-    fig.savefig(Path("results") / "tests.png", dpi=150)
+    fig.savefig(Path("results") / f"tests_seed{seed}.png", dpi=150)
     plt.close(fig)
 
 
