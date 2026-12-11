@@ -23,10 +23,11 @@ def board_of(game, player):
     return json.loads(hisss.to_battlesnake_json(game, player=player))
 
 
-def step_vs_astar(game, action):
+def step_vs_astar(game, action, enemies=None):
     """Advance one turn. Returns (reward, terminated, ate) for player 0.
 
     Player 0 must be alive when this is called (the env ends the episode on death).
+    enemies maps a player number to a function board -> move; players without one play A*.
     """
     old_len = game.player_lengths()[0]
 
@@ -39,7 +40,7 @@ def step_vs_astar(game, action):
         if p == 0:
             actions.append(int(action))
         else:
-            enemy_move = astar_move(board_of(game, p))
+            enemy_move = (enemies or {}).get(p, astar_move)(board_of(game, p))
             actions.append(enemy_move)
             head_x, head_y = game.player_pos(p)[0]
             dx, dy = DELTAS[enemy_move]

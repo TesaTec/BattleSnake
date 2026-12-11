@@ -6,14 +6,16 @@ Deep reinforcement learning is pretty easy to do,
 once you figured out the state representation and the rewards.
 """
 import argparse
+import copy
 import csv
+from collections import deque
 from math import ceil
 from pathlib import Path
 import gymnasium as gym
 import numpy as np
 from stable_baselines3 import PPO
 from hisss_tools import DELTAS, TURN_LIMIT, new_game, board, advance, replay, TURN_LIMIT
-from multi_tools import new_multi_game, board_of, step_vs_astar, replay_multi
+from multi_tools import new_multi_game, board_of, step_vs_astar, replay_multi, NUM_PLAYERS
 
 def flood_fill(start, blocked, w, h):
     seen, stack = {start}, [start]
@@ -25,6 +27,10 @@ def flood_fill(start, blocked, w, h):
                 seen.add(n)
                 stack.append(n)
     return len(seen)
+
+APPLES = 3                  # how many of the nearest apples the network sees
+OBS_SIZE = 16 + 2 * APPLES  # number of values prepare_observation returns
+
 
 def prepare_observation(state):
     """Convert one Battlesnake board dictionary into the seven inputs of our network.
@@ -87,8 +93,16 @@ def prepare_observation(state):
         next_cell = (x + dx, y + dy)
         head_risk.append(next_cell in danger)
 
-    food = min(b["food"], key=lambda p:(abs(p["x"]-x)+abs(p["y"]-y), p["x"], p["y"]),
-               default=s["head"])
+    # All apples, nearest first (Manhattan distance). The nearest one is used below as before.
+    foods = sorted(b["food"], key=lambda p:(abs(p["x"]-x)+abs(p["y"]-y), p["x"], p["y"]))
+    food = foods[0] if foods else s["head"]
+
+    # The next nearest apples as x/y offsets from the head (|x| + |y| is their Manhattan distance).
+    # Missing apples get (0, 0), the same "no apple" value the nearest apple uses.
+    more_apples = []
+    for f in foods[1:APPLES]:
+        more_apples += [(f["x"] - x) / (b["width"] - 1), (f["y"] - y) / (b["height"] - 1)]
+    more_apples += [0.0] * (2 * (APPLES - 1) - len(more_apples))
 
     def contested(f):
         mine = abs(f["x"] - x) + abs(f["y"] - y)
@@ -106,7 +120,19 @@ def prepare_observation(state):
                      s["health"] / 100,
                      float(bool(b["food"]) and contested(food)),
                      s["length"] / board_size,
-                     n_enemies / 3], dtype=np.float32)
+                     n_enemies / 3,
+                     *more_apples], dtype=np.float32)
+
+
+# Self-play: PPO freezes a copy of the network after every rollout (2048 moves).
+# Each enemy snake is then played by a random recent copy with chance SELF_PLAY, otherwise by A*.
+SELF_PLAY = 0.5
+POOL_SIZE = 20  # how many recent copies to keep as opponents
+
+
+def frozen(policy):
+    """Let a frozen copy of our network steer an enemy snake, the same way astar_move does."""
+    return lambda board: int(policy.predict(prepare_observation(board))[0])
 
 
 class SoloEnv(gym.Env):
@@ -120,9 +146,10 @@ class SoloEnv(gym.Env):
     """
     action_space = gym.spaces.Discrete(4)
     # todo: update the shape (third parameter) to match whatever you return in prepare_observations
-    observation_space = gym.spaces.Box(-1., 1., (18,), dtype=np.float32)
+    observation_space = gym.spaces.Box(-1., 1., (OBS_SIZE,), dtype=np.float32)
     def __init__(self):
         self.game, self.history, self.steps = None, [], 0
+        self.pool = deque(maxlen=POOL_SIZE)  # frozen earlier copies of our network
 
     def reset(self, *, seed=None, options=None):
         """Start a new episode and return (first observation, extra info)."""
@@ -132,11 +159,16 @@ class SoloEnv(gym.Env):
         # Only score and apples restart here; steps and history span all episodes.
         self.game = new_multi_game(self.np_random.integers(2**31-1))
         self.score, self.apples = 0., 0
+        # Pick who plays each enemy snake this game; snakes left out of the dict play A*.
+        self.enemies = {}
+        for p in range(1, NUM_PLAYERS):
+            if self.pool and self.np_random.random() < SELF_PLAY:
+                self.enemies[p] = frozen(self.pool[self.np_random.integers(len(self.pool))])
         return prepare_observation(board_of(self.game, 0)), {}
 
     def step(self, action):
         """Apply one move and return (next observation, reward, terminated, truncated, info)."""
-        reward, dead, ate = step_vs_astar(self.game, action)
+        reward, dead, ate = step_vs_astar(self.game, action, self.enemies)
         self.steps += 1
         self.score += reward
         self.apples += ate
@@ -150,7 +182,7 @@ class SoloEnv(gym.Env):
             self.history.append((self.steps, self.score, self.apples, turns, int(won)))
         # After death, seven zeros keep the expected shape; there is no next decision.
         # todo: update the shape (first parameter) to match whatever you return in prepare_observations
-        obs = np.zeros(18, np.float32) if dead else prepare_observation(board_of(self.game, 0))
+        obs = np.zeros(OBS_SIZE, np.float32) if dead else prepare_observation(board_of(self.game, 0))
         return obs, reward, dead, capped, {}
 
     def close(self):
@@ -174,6 +206,11 @@ class Progress(BaseCallback):
                       f"last {len(recent)}: return {m[1]:.2f}, apples {m[2]:.1f}, turns {m[3]:.1f}, "
                       f"win rate {m[4]:.0%}")
         return True
+
+    def _on_rollout_end(self):
+        # PPO has just played a rollout and is about to update the network: freeze a copy
+        # now (right after an update, deepcopy fails), so later games can use it as an opponent.
+        self.env.pool.append(copy.deepcopy(self.model.policy))
 
 def train(seed, steps, folder):
     """Train one network and return (trained model, history of completed episodes).
