@@ -7,13 +7,14 @@ once you figured out the state representation and the rewards.
 """
 import argparse
 import csv
-from math import ceil
 from pathlib import Path
 import gymnasium as gym
 import numpy as np
 from stable_baselines3 import PPO
-from hisss_tools import DELTAS, TURN_LIMIT, new_game, board, advance, replay, TURN_LIMIT
+from hisss_tools import DELTAS,TURN_LIMIT
 from multi_tools import new_multi_game, board_of, step_vs_astar, replay_multi
+from stable_baselines3.common.env_util import make_vec_env
+from stable_baselines3.common.vec_env import SubprocVecEnv
 
 def flood_fill(start, blocked, w, h):
     seen, stack = {start}, [start]
@@ -122,7 +123,7 @@ class SoloEnv(gym.Env):
     # todo: update the shape (third parameter) to match whatever you return in prepare_observations
     observation_space = gym.spaces.Box(-1., 1., (18,), dtype=np.float32)
     def __init__(self):
-        self.game, self.history, self.steps = None, [], 0
+        self.game = None
 
     def reset(self, *, seed=None, options=None):
         """Start a new episode and return (first observation, extra info)."""
@@ -137,17 +138,17 @@ class SoloEnv(gym.Env):
     def step(self, action):
         """Apply one move and return (next observation, reward, terminated, truncated, info)."""
         reward, dead, ate = step_vs_astar(self.game, action)
-        self.steps += 1
         self.score += reward
         self.apples += ate
         turns = self.game.turns_played
         capped = not dead and turns >= TURN_LIMIT
+        info = {}
         # Both endings finish an episode. Only death rules out future rewards;
         # at the artificial turn limit DQN can still use the final board's Q-value.
         if dead or capped:
             # step_vs_astar also ends the game when we are the last snake alive: that is a win.
             won = dead and self.game.is_player_alive(0)
-            self.history.append((self.steps, self.score, self.apples, turns, int(won)))
+            info["episode_stats"] = (self.score, self.apples, turns, int(won))
         # After death, seven zeros keep the expected shape; there is no next decision.
         # todo: update the shape (first parameter) to match whatever you return in prepare_observations
         obs = np.zeros(18, np.float32) if dead else prepare_observation(board_of(self.game, 0))
@@ -161,49 +162,50 @@ class SoloEnv(gym.Env):
 from stable_baselines3.common.callbacks import BaseCallback
 
 class Progress(BaseCallback):
-    def __init__(self, env, total, every=1000):
+    def __init__(self, total, every=1000):
         super().__init__()
-        self.env, self.total, self.every = env, total, every
+        self.total, self.every = total, every
+        self.history = []          # (training_step, score, apples, turns, won)
+        self.next_print = every
 
     def _on_step(self):
-        if self.num_timesteps % self.every == 0:
-            recent = self.env.history[-20:]
+        for info in self.locals["infos"]:
+            if "episode_stats" in info:
+                self.history.append((self.num_timesteps, *info["episode_stats"]))
+        # num_timesteps grows by n_envs per call, so "% every == 0" would rarely hit
+        if self.num_timesteps >= self.next_print:
+            self.next_print += self.every
+            recent = self.history[-20:]
             if recent:
                 m = np.mean(recent, axis=0)
                 print(f"{self.num_timesteps}/{self.total} | "
-                      f"last {len(recent)}: return {m[1]:.2f}, apples {m[2]:.1f}, turns {m[3]:.1f}, "
-                      f"win rate {m[4]:.0%}")
+                      f"last {len(recent)}: return {m[1]:.2f}, apples {m[2]:.1f}, "
+                      f"turns {m[3]:.1f}, win rate {m[4]:.0%}")
         return True
 
+
+
+N_ENVS = 8
+
 def train(seed, steps, folder):
-    """Train one network and return (trained model, history of completed episodes).
-
-    seed selects the random run. steps counts moves across games, not games or
-    network updates. folder is where we save the policy and the episode log.
-
-    1. Create one DQN agent. Its MlpPolicy is a feed-forward network: seven
-       observations go in and four Q-values come out, one per direction.
-    2. Let that same agent play and learn in blocks of up to 1,000 moves.
-       Splitting the run into blocks lets us print progress while it trains.
-       SB3 stores transitions in a replay buffer, samples earlier experience
-       and updates the network. We do not need to write those updates ourselves.
-    """
     import torch
     torch.set_num_threads(1)
-    env = SoloEnv()
+    env = make_vec_env(SoloEnv, n_envs=N_ENVS, seed=seed, vec_env_cls=SubprocVecEnv)
     options = dict(device="cpu", learning_rate=5e-4,
-                   batch_size=64, gamma=0.999,
+                   n_steps=256, batch_size=256,   # rollout = 256 * 8 = 2048
+                   gamma=0.999, gae_lambda=0.95, clip_range=0.2, ent_coef=0.01,
                    policy_kwargs=dict(net_arch=[64, 64]))
     model = PPO("MlpPolicy", env, seed=seed, **options)
+    progress = Progress(steps)
     try:
-        model.learn(total_timesteps=steps, callback=Progress(env, steps))
+        model.learn(total_timesteps=steps, callback=progress)
         folder.mkdir(parents=True, exist_ok=True)
         model.save(folder / "ppo.zip")
         with (folder / "training.csv").open("w", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(["training_step", "episode_return", "apples", "turns", "won"])
-            writer.writerows(env.history)
-        return model, env.history
+            writer.writerows(progress.history)
+        return model, progress.history
     finally:
         env.close()
 
