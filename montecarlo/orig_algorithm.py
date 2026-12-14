@@ -1,19 +1,21 @@
-from collections import deque
 import math
 import random
 import time
 
-from game import create_state, simulate_turn, get_legal_moves
-from game.movement import DIRECTIONS
+from game import create_state, get_legal_moves
 from .node import Node
+from game.evalutation import evaluate_state, get_safe_moves, space_state_priority
+from strategy import advance_state, choose_opponent_moves, food_route_ranks, choose_rollout_move
+from space_analysis import future_space_profile
+
 
 SPACE_PROFILE_HORIZON = 12
 
-
+# finder slangen
 def get_snake(state, snake_id):
     return next((s for s in state["snakes"] if s["id"] == snake_id), None)
 
-
+# tjekker om spillet er slut
 def is_terminal(state):
     snake = get_snake(state, state["you"])
     if snake is None or not snake["alive"]:
@@ -21,58 +23,7 @@ def is_terminal(state):
     alive = [s for s in state["snakes"] if s["alive"]]
     return len(alive) <= 1 or not get_legal_moves(state, state["you"])
 
-
-def choose_opponent_moves(state, rng):
-    actions = {}
-    for snake in state["snakes"]:
-        if not snake["alive"] or snake["id"] == state["you"]:
-            continue
-        moves = get_legal_moves(state, snake["id"])
-        if not moves:
-            actions[snake["id"]] = "up"
-            continue
-
-        food_ranks = _food_route_ranks(state, snake["id"], moves)
-        if food_ranks:
-            best_rank = min(food_ranks.values())
-            actions[snake["id"]] = rng.choice(
-                [move for move in moves if food_ranks.get(move) == best_rank]
-            )
-        elif state.get("food"):
-            actions[snake["id"]] = _choose_rollout_move(
-                dict(state, you=snake["id"]),
-                moves,
-                rng,
-            )
-        else:
-            actions[snake["id"]] = rng.choice(moves)
-    return actions
-
-
-def advance_state(state, our_move, rng):
-    actions = choose_opponent_moves(state, rng)
-    move = our_move if our_move in DIRECTIONS else "up"
-    actions[state["you"]] = move
-
-    snake = get_snake(state, state["you"])
-    if snake is None or not snake["alive"] or not snake["body"]:
-        raise ValueError("Cannot advance a state without a living player snake")
-
-    dx, dy = DIRECTIONS[move]
-    hx, hy = snake["body"][0]
-    ate_food = (hx + dx, hy + dy) in {
-        tuple(position) for position in state.get("food", [])
-    }
-
-    next_state = simulate_turn(state, actions)
-    next_snake = get_snake(next_state, state["you"])
-    food_eaten = state.get("_food_eaten", 0)
-    if ate_food and next_snake is not None and next_snake["alive"]:
-        food_eaten += 1
-    next_state["_food_eaten"] = food_eaten
-    return next_state
-
-
+# vælger den bedste barn node baseret på UCB1 formel
 def select_child(node, exploration_constant):
     best_child = node.children[0]
     best_score = float("-inf")
@@ -91,281 +42,7 @@ def select_child(node, exploration_constant):
 
     return best_child
 
-
-def count_reachable_space(state, snake_id):
-    snake = get_snake(state, snake_id)
-    if snake is None or not snake["alive"] or not snake["body"]:
-        return 0
-
-    width = state["width"]
-    height = state["height"]
-    start = tuple(snake["body"][0])
-    blocked = set()
-
-    for other in state["snakes"]:
-        if not other["alive"]:
-            continue
-        body = [tuple(p) for p in other["body"]]
-        if other["id"] == snake_id:
-            blocked.update(body[1:])
-        else:
-            blocked.update(body)
-
-    blocked.discard(start)
-    queue = [start]
-    visited = {start}
-    index = 0
-
-    while index < len(queue):
-        x, y = queue[index]
-        index += 1
-        for dx, dy in ((0, 1), (0, -1), (1, 0), (-1, 0)):
-            position = (x + dx, y + dy)
-            nx, ny = position
-            if not (0 <= nx < width and 0 <= ny < height):
-                continue
-            if position in blocked or position in visited:
-                continue
-            visited.add(position)
-            queue.append(position)
-
-    return max(0, len(visited) - 1)
-
-
-def get_safe_moves(state, snake_id):
-    snake = get_snake(state, snake_id)
-    if snake is None or not snake["alive"] or not snake["body"]:
-        return []
-
-    safe_moves = []
-
-    for move in get_legal_moves(state, snake_id):
-        reachable, required = get_move_space(state, snake_id, move)
-        if reachable >= required:
-            safe_moves.append(move)
-
-    return safe_moves
-
-
-def get_move_space(state, snake_id, move):
-    snake = get_snake(state, snake_id)
-    if snake is None or not snake["alive"] or not snake["body"]:
-        return 0, 0
-
-    body = [tuple(position) for position in snake["body"]]
-    food = {tuple(position) for position in state.get("food", [])}
-    dx, dy = DIRECTIONS[move]
-    head = (body[0][0] + dx, body[0][1] + dy)
-    next_body = [head] + (body if head in food else body[:-1])
-    next_snake = dict(snake, body=next_body)
-    next_state = dict(
-        state,
-        snakes=[
-            next_snake if other["id"] == snake_id else other
-            for other in state["snakes"]
-        ],
-    )
-    return count_reachable_space(next_state, snake_id), len(next_body)
-
-
-def space_state_priority(state, snake_id):
-    snake = get_snake(state, snake_id)
-    if snake is None or not snake["alive"]:
-        return -1, -1
-
-    exits = len(get_legal_moves(state, snake_id))
-    return exits, snake["health"]
-
-
-def future_space_profile(state, first_move, horizon, beam_width=2, deadline=None):
-    if deadline is not None and time.perf_counter() >= deadline:
-        return None
-
-    rng = random.Random(0)
-    first_state = advance_state(state, first_move, rng)
-    if deadline is not None and time.perf_counter() >= deadline:
-        return None
-
-    snake_id = state["you"]
-    snake = get_snake(first_state, snake_id)
-    if snake is None or not snake["alive"] or not snake["body"]:
-        return 0, 0
-
-    frontier = [first_state]
-    visited_heads = {tuple(snake["body"][0])}
-    survived_depth = 0
-
-    for _ in range(horizon):
-        if deadline is not None and time.perf_counter() >= deadline:
-            return None
-
-        expanded = {}
-        for current in frontier:
-            if deadline is not None and time.perf_counter() >= deadline:
-                return None
-
-            current_snake = get_snake(current, snake_id)
-            if current_snake is None or not current_snake["alive"]:
-                continue
-            for move in get_legal_moves(current, snake_id):
-                if deadline is not None and time.perf_counter() >= deadline:
-                    return None
-
-                next_state = advance_state(current, move, rng)
-                next_snake = get_snake(next_state, snake_id)
-                if next_snake is None or not next_snake["alive"]:
-                    continue
-                visited_heads.add(tuple(next_snake["body"][0]))
-                key = repr(
-                    (
-                        [
-                            (other["id"], other["alive"], other["body"], other["health"])
-                            for other in next_state["snakes"]
-                        ],
-                        next_state.get("food", []),
-                    )
-                )
-                expanded[key] = next_state
-
-        if not expanded:
-            break
-        survived_depth += 1
-        frontier = sorted(
-            expanded.values(),
-            key=lambda candidate: space_state_priority(candidate, snake_id),
-            reverse=True,
-        )[:beam_width]
-
-    return survived_depth, len(visited_heads)
-
-
-def evaluate_state(state):
-    snake_id = state["you"]
-    snake = get_snake(state, snake_id)
-    if snake is None or not snake["alive"]:
-        return 0.0
-
-    alive = [s for s in state["snakes"] if s["alive"]]
-    if len(alive) == 1:
-        return 1.0
-
-    legal_moves = get_legal_moves(state, snake_id)
-    if not legal_moves or not get_safe_moves(state, snake_id): 
-        return 0.0
-
-    reachable = count_reachable_space(state, snake_id)
-    if reachable < snake["length"]:
-        return 0.0
-    # eating is no longer penalised
-    cap = 0.25 * state["width"] * state["height"]
-    space_score = min(reachable / cap, 1.0)
-
-    opp_lens = [s["length"] for s in alive if s["id"] != snake_id]
-    edge = snake["length"] - max(opp_lens)
-    length_score = 0.5 + max(-3, min(3, edge)) / 6
-
-    health_score = max(0, min(snake["health"], 100)) / 100
-    hunger = 1.0 - health_score
-
-    food_score = 0.0
-    food = state.get("food", [])
-    if food:
-        hx, hy = snake["body"][0]
-        nearest = min(abs(hx - x) + abs(hy - y) for x, y in food)
-        food_score = 1.0 / (1.0 + nearest / 5)
-
-    reward = (
-        0.55 * space_score
-        + 0.20 * length_score
-        + 0.10 * health_score
-        + 0.10 * food_score * (0.3 + 0.7 * hunger)
-    )
-    
-    return max(0.0, min(reward, 1.0))
-
-
-def _food_route_ranks(state, snake_id, moves):
-    food = {tuple(position) for position in state.get("food", [])}
-    if not food:
-        return {}
-
-    snake = get_snake(state, snake_id)
-    if snake is None or not snake["body"]:
-        return {}
-
-    blocked = set()
-    for other in state["snakes"]:
-        if not other["alive"]:
-            continue
-        body = [tuple(position) for position in other["body"]]
-        if other["id"] == snake_id:
-            blocked.update(body[1:-1])
-        else:
-            blocked.update(body)
-
-    distance = {}
-    queue = deque()
-    for position in food:
-        x, y = position
-        if (
-            0 <= x < state["width"]
-            and 0 <= y < state["height"]
-            and position not in blocked
-        ):
-            distance[position] = 0
-            queue.append(position)
-
-    while queue:
-        x, y = queue.popleft()
-        for dx, dy in DIRECTIONS.values():
-            position = (x + dx, y + dy)
-            nx, ny = position
-            if not (0 <= nx < state["width"] and 0 <= ny < state["height"]):
-                continue
-            if position in blocked or position in distance:
-                continue
-            distance[position] = distance[(x, y)] + 1
-            queue.append(position)
-
-    hx, hy = snake["body"][0]
-    ranks = {}
-    for move in moves:
-        dx, dy = DIRECTIONS[move]
-        next_head = (hx + dx, hy + dy)
-        if next_head in food:
-            ranks[move] = (0, 0)
-        elif next_head in distance:
-            ranks[move] = (1, distance[next_head])
-    return ranks
-
-
-def _choose_rollout_move(state, moves, rng):
-    ranks = _food_route_ranks(state, state["you"], moves)
-    if ranks:
-        best_rank = min(ranks.values())
-        return rng.choice([move for move in moves if ranks.get(move) == best_rank])
-
-    food = {tuple(position) for position in state.get("food", [])}
-    if not food:
-        return rng.choice(moves)
-
-    snake = get_snake(state, state["you"])
-    if snake is None or not snake["body"]:
-        return rng.choice(moves)
-
-    hx, hy = snake["body"][0]
-    distances = {
-        move: min(
-            abs(hx + DIRECTIONS[move][0] - x)
-            + abs(hy + DIRECTIONS[move][1] - y)
-            for x, y in food
-        )
-        for move in moves
-    }
-    nearest = min(distances.values())
-    return rng.choice([move for move in moves if distances[move] == nearest])
-
-
+# simulere femtidige ture og evaluere deres game state
 def rollout(state, rng, max_depth, deadline=None):
     current = state
     for _ in range(max_depth):
@@ -378,19 +55,19 @@ def rollout(state, rng, max_depth, deadline=None):
             moves = get_legal_moves(current, current["you"])
             if not moves:
                 break
-        current = advance_state(current, _choose_rollout_move(current, moves, rng), rng)
+        current = advance_state(current, choose_rollout_move(current, moves, rng), rng)
     if deadline is not None and time.perf_counter() >= deadline:
         return None
     return evaluate_state(current)
 
-
+# opdatere visits counts og total reward for hver node i stien fra den aktuelle node til roden
 def backpropagate(node, reward):
     while node is not None:
         node.visits += 1
         node.total_reward += reward
         node = node.parent
 
-
+# kører MCTS algoritmen for at finde den bedste move for slangen baseret på nuværende game state og konfiguration. Den terminere hvis den ik holder sig for time limit
 def get_best_move(game_state, config=None):
     start_time = time.perf_counter()
     config = config or {}
@@ -410,7 +87,7 @@ def get_best_move(game_state, config=None):
 
     safe_moves = get_safe_moves(state, snake_id)
     root_moves = safe_moves or legal_moves
-    food_ranks = _food_route_ranks(state, snake_id, root_moves)
+    food_ranks = food_route_ranks(state, snake_id, root_moves)
     if len(root_moves) > 1 and time.perf_counter() < deadline:
         space_horizon = min(max_depth, SPACE_PROFILE_HORIZON)
         space_profiles = {}
