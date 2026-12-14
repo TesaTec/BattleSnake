@@ -5,7 +5,7 @@
       <excludeFolder url="file://$MODULE_DIR$/.venv" />
       <excludeFolder url="file://$MODULE_DIR$/battlesnake/.venv" />
     </content>
-    <orderEntry type="jdk" jdkName="Python 3.12 (BattleSnake)" jdkType="Python SDK" />
+    <orderEntry type="jdk" jdkName="~\Desktop\Uni\GameAI\BattleSnake\.venv" jdkType="Python SDK" />
     <orderEntry type="sourceFolder" forTests="false" />
   </component>
 </module>

@@ -20,26 +20,10 @@ def flood_fill(start, blocked, w, h):
     return len(seen)
 
 def prepare_observation(state):
-    """Convert one Battlesnake board dictionary into the seven inputs of our network.
-
-    # todo: you can replace this logic with something you wish, I just explain this as a minimal version here
-    1. Find our head and look one cell up, right, down and left, in that order.
-       For each direction, record 1 if the next cell is inside the board and
-       clear of our body, otherwise 0. These flags describe immediate danger;
-       the agent can still choose any of the four actions.
-    2. Find the nearest apple by Manhattan distance. Record how far it is from
-       the head in x and y, relative to the board size. If no apple is present,
-       using the head as the default gives an offset of (0, 0).
-    3. Add the fraction of health remaining and return the seven numbers.
-       We reuse this function in dqn_battlesnake.py: the trained network expects
-       exactly the same inputs in exactly the same order when playing a real game.
-    """
 
     b, s = state["board"], state["you"]
     x, y = s["head"]["x"], s["head"]["y"]
     body = [(p["x"], p["y"]) for p in s["body"]]
-    # HISSS may omit repeated tail cells; the official API includes them.
-    # A single tail tip vacates its cell on the next move. A stacked tip stays blocked.
     blocked = set(body if len(body) < s["length"] else body[:-1])
 
     for snake in b["snakes"]:
