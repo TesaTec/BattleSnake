@@ -240,15 +240,21 @@ class Progress(BaseCallback):
 
 N_ENVS = 8
 
-def train(seed, steps, folder):
+DEFAULTS = dict(learning_rate=3e-4, gamma=0.99, gae_lambda=0.95, ent_coef=0.01, clip_range=0.2, net_width=128)
+
+def train(seed, steps, folder, **overrides):
     import torch
     torch.set_num_threads(1)
+    cfg = {**DEFAULTS, **overrides}
     env = make_vec_env(SoloEnv, n_envs=N_ENVS, seed=seed, vec_env_cls=SubprocVecEnv)
-    options = dict(device="cpu", learning_rate=lambda p: 3e-4 * p,
+    options = dict(device="cpu",
                    n_steps=256, batch_size=256,   # rollout = 256 * 8 = 2048
-                   gamma=0.999, gae_lambda=0.95, clip_range=0.2, ent_coef=0.01,
-                   policy_kwargs=dict(net_arch=[256, 256]))
+                   learning_rate=cfg["learning_rate"], gamma=cfg["gamma"],
+                   gae_lambda=cfg["gae_lambda"], clip_range=cfg["clip_range"],
+                   ent_coef=cfg["ent_coef"],
+                   policy_kwargs=dict(net_arch=[cfg["net_width"]] * 2))
     model = PPO("MlpPolicy", env, seed=seed, **options)
+
     progress = Progress(steps)
     try:
         model.learn(total_timesteps=steps, callback=progress)
@@ -310,17 +316,16 @@ def visualize(model, history, folder, seed):
     replay_multi(greedy, seed+1000000, folder/"greedy.gif", "PPO: greedy replay")
 
 
-def test(model, seed, steps, games=200):
+def test(model, run, seed, steps, cfg, games=200):
     """Play the same fixed test games against three A* snakes and log the result.
 
-    Every run adds one row to results/tests.csv. results/tests_seed<seed>.png then shows
-    the win rate of every run with this seed so far against its number of training steps
-    (a rerun of the same seed and steps replaces its old point).
+    Every run adds one row to results/tests.csv, with the run index and all
+    hyperparameters, so each result is tied to its settings.
     """
-    import matplotlib.pyplot as plt
     def greedy(game):
         action, _ = model.predict(prepare_observation(board_of(game, 0)), deterministic=True)
         return int(action)
+
     results = np.array(evaluate_multi(greedy, games))  # rows: won, turns, apples, return
     win_rate, turns, apples = results[:, 0].mean(), results[:, 1].mean(), results[:, 2].mean()
     print(f"Test vs A*: win rate {win_rate:.0%} over {games} games, turns {turns:.1f}, apples {apples:.1f}")
@@ -330,34 +335,32 @@ def test(model, seed, steps, games=200):
     with log.open("a", newline="") as f:
         writer = csv.writer(f)
         if new_file:
-            writer.writerow(["seed", "steps", "win_rate", "turns", "apples"])
-        writer.writerow([seed, steps, win_rate, turns, apples])
-
-    with log.open() as f:
-        latest = {int(r["steps"]): 100 * float(r["win_rate"])
-                  for r in csv.DictReader(f) if int(r["seed"]) == seed}
-    fig, ax = plt.subplots(figsize=(6, 4), layout="constrained")
-    ax.plot(*zip(*sorted(latest.items())), marker="o", color="#0f4a96")
-    ax.set_title(f"Seed {seed}: win rate against 3 A* snakes ({games} test games per run)",
-                 loc="left", fontweight="bold")
-    ax.set_xlabel("Training steps")
-    ax.set_ylabel("Win rate (%)")
-    ax.set_ylim(0, 100)
-    ax.grid(axis="y", color="#e5e5e5")
-    ax.spines[["top", "right"]].set_visible(False)
-    fig.savefig(Path("results") / f"tests_seed{seed}.png", dpi=150)
-    plt.close(fig)
+            writer.writerow(["run", "seed", "steps", "learning_rate", "gamma", "gae_lambda",
+                             "ent_coef", "clip_range", "net_width",
+                             "win_rate", "turns", "apples"])
+        writer.writerow([run, seed, steps, cfg["learning_rate"], cfg["gamma"], cfg["gae_lambda"],
+                         cfg["ent_coef"], cfg["clip_range"], cfg["net_width"],
+                         win_rate, turns, apples])
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--steps", type=int, default=20000)
+    parser.add_argument("--run", type=int, required=True)     # index from your spreadsheet
+    parser.add_argument("--steps", type=int, default=2048000)
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--lr", type=float, default=DEFAULTS["learning_rate"])
+    parser.add_argument("--gamma", type=float, default=DEFAULTS["gamma"])
+    parser.add_argument("--gae_lambda", type=float, default=DEFAULTS["gae_lambda"])
+    parser.add_argument("--ent_coef", type=float, default=DEFAULTS["ent_coef"])
+    parser.add_argument("--clip_range", type=float, default=DEFAULTS["clip_range"])
+    parser.add_argument("--net_width", type=int, default=DEFAULTS["net_width"])
     args = parser.parse_args()
-    if args.steps <= 0 or args.steps % 4 or args.seed < 0:
-        parser.error("Use a positive multiple of four steps and a nonnegative seed.")
-    # Change --seed to repeat the experiment; each seed and budget gets its own folder.
-    folder = Path("results")/f"ppo_seed{args.seed}_steps{args.steps}"
-    model, history = train(args.seed, args.steps, folder)
+    if args.steps <= 0 or args.steps % 2048 or args.seed < 0:
+        parser.error("Use a positive multiple of 2048 steps and a nonnegative seed.")
+
+    cfg = dict(learning_rate=args.lr, gamma=args.gamma, gae_lambda=args.gae_lambda,
+               ent_coef=args.ent_coef, clip_range=args.clip_range, net_width=args.net_width)
+    folder = Path("results") / f"run{args.run}_seed{args.seed}_steps{args.steps}"
+    model, history = train(args.seed, args.steps, folder, **cfg)
     visualize(model, history, folder, args.seed)
-    test(model, args.seed, args.steps)
+    test(model, args.run, args.seed, args.steps, cfg)
