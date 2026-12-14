@@ -1,4 +1,4 @@
-# Tests the MCTS agents in Blackout with HISSS, like the DQN team: 15x15, 4 snakes, view radius 5.
+# Tests the MCTS agents in Blackout with HISSS: 15x15, 4 snakes, view radius 5.
 # Our snake is player 0, and players 1-3 are A* bots. All agents play the same seeds.
 #   fo_full    MCTS_fo seeing the whole board (impossible in Blackout, but gives an upper bound)
 #   fo_fog     MCTS_fo given the fogged request, unchanged

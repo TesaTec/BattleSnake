@@ -1,5 +1,3 @@
-# HISSS functions for Blackout, built like hisss_tools.py from exercise 6-7 and the DQN team's multi_tools_blackout.py.
-# Only the Blackout agent uses HISSS. The normal game uses our own simulator (game/movement.py)
 import json
 from contextlib import closing
 
@@ -9,7 +7,7 @@ from hisss.game.encoding import BestRestrictedEncodingConfig
 
 MOVES = ("up", "right", "down", "left")   # HISSS action ids 0..3
 HIDDEN = (-1, -1)                         # how HISSS marks hidden cells
-TURN_LIMIT = 1000                         # same as in the exercise hisss_tools.py
+TURN_LIMIT = 1000
 
 
 # sets the HISSS seed so games can be repeated
@@ -17,7 +15,7 @@ def seed_native(seed):
     CPP_LIB.lib.set_seed(int(seed) % (2**31 - 1))
 
 
-# creates a Blackout game with the same setup as the DQN team: 15x15, 4 snakes, view radius 5
+# creates a Blackout game: 15x15, 4 snakes, view radius 5
 def new_game(seed, num_players=4, size=15, view_radius=5):
     seed_native(seed)
     return hisss.BattleSnakeGame(hisss.BattleSnakeConfig(
@@ -34,7 +32,7 @@ def board_of(game, player, game_id):
     return request
 
 
-# turns our board into a HISSS game. Like from_battlesnake in the exercise, but with several snakes.
+# turns our board into a HISSS game.
 # No food spawns in the simulation, since we cannot know where it will appear
 def to_hisss(board):
     alive = [s for s in board["snakes"] if s["alive"]]
@@ -60,7 +58,7 @@ def to_hisss(board):
     return game, alive
 
 
-# simulates one turn with HISSS and returns the new board in our format. Like advance in the exercise
+# simulates one turn with HISSS and returns the new board in our format
 def advance(board, actions):
     game, alive = to_hisss(board)
     with closing(game):
