@@ -5,12 +5,8 @@
     "time_limit_ms": 300,
     "blackout": {
         "memory": true,
-        "samples": 1,
-        "view_distance": 5,
-        "view_metric": "chebyshev",
-        "hidden_aware": true,
-        "ghost_horizon": 15,
+        "ghost_horizon": 10,
         "ghost_tries": 8,
-        "num_opponents": 3
+        "opponent_health": 100
     }
 }

@@ -13,9 +13,8 @@
 # import random - old import
 import typing
 
-#from montecarlo.algorithm import get_best_move 
-from montecarlo.blackout import get_best_move_blackout
 from montecarlo.algorithm import get_best_move
+from montecarlo.blackout import get_best_move_blackout, reset_game
 import json
 import os
 from pathlib import Path
@@ -53,6 +52,7 @@ def start(game_state: typing.Dict):
 
 # end is called when your Battlesnake finishes a game
 def end(game_state: typing.Dict):
+    reset_game(game_state["game"]["id"])
     print("GAME OVER\n")
 
 
@@ -64,8 +64,12 @@ def move(game_state: typing.Dict) -> typing.Dict:
     config = load_config()
 
     start_time = time.perf_counter()
-    next_move = get_best_move(game_state, config)
-    # next_move = get_best_move_blackout(game_state, config)
+    # Blackout (the request has a view radius): MCTS_po. Otherwise: MCTS_fo.
+    settings = game_state["game"].get("ruleset", {}).get("settings", {})
+    if settings.get("viewRadius") is not None:
+        next_move = get_best_move_blackout(game_state, config)
+    else:
+        next_move = get_best_move(game_state, config)
     elapsed_ms = (time.perf_counter() - start_time) * 1000
 
     metrics_path = os.environ.get("BATTLESNAKE_METRICS")

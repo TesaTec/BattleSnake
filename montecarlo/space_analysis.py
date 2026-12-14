@@ -2,7 +2,7 @@
 import random
 import time
 
-from montecarlo.orig_algorithm import get_snake
+from montecarlo.strategy import get_snake
 from montecarlo.strategy import advance_state
 from game.evalutation import space_state_priority
 from game.movement import get_legal_moves

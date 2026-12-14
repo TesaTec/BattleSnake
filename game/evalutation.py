@@ -9,7 +9,8 @@ def evaluate_state(state):
         return 0.0
 
     alive = [s for s in state["snakes"] if s["alive"]]
-    if len(alive) == 1:
+    # BLACKOUT: man har kun vundet hvis der ikke er skjulte modstandere
+    if len(alive) == 1 and not state.get("hidden_opponents", 0):
         return 1.0
 
     legal_moves = get_legal_moves(state, snake_id)
@@ -24,7 +25,8 @@ def evaluate_state(state):
     space_score = min(reachable / cap, 1.0)
 
     opp_lens = [s["length"] for s in alive if s["id"] != snake_id]
-    edge = snake["length"] - max(opp_lens)
+    # BLACKOUT: der kan være nul synlige modstandere
+    edge = snake["length"] - max(opp_lens) if opp_lens else 0
     length_score = 0.5 + max(-3, min(3, edge)) / 6
 
     health_score = max(0, min(snake["health"], 100)) / 100
