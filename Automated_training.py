@@ -1,0 +1,41 @@
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+STEPS = 2048000          # multiple of 2048
+PARALLEL = 2             # trainings at the same time
+
+# (run index, seed, extra flags). Run 20/21 are the baseline with two seeds.
+RUNS = [
+    (20, 0, []),
+    (21, 1, []),
+    (22, 0, ["--lr", "1e-4"]),
+    (23, 0, ["--lr", "1e-3"]),
+    (24, 0, ["--gamma", "0.9"]),
+    (25, 0, ["--gamma", "0.999"]),
+    (26, 0, ["--ent_coef", "0.001"]),
+    (27, 0, ["--ent_coef", "0.03"]),
+    (28, 0, ["--clip_range", "0.1"]),
+    (29, 0, ["--net_width", "64"]),
+    (30, 0, ["--net_width", "256"]),
+]
+
+def run_one(job):
+    run, seed, flags = job
+    folder = Path("results") / f"run{run}_seed{seed}_steps{STEPS}"
+    if (folder / "ppo.zip").exists():            # already finished, skip
+        print(f"skip run {run}")
+        return
+    log = Path("results") / f"run{run}.log"
+    log.parent.mkdir(exist_ok=True)
+    cmd = [sys.executable, "ppo_training.py", "--run", str(run), "--seed", str(seed),
+           "--steps", str(STEPS), *flags]
+    print("start:", " ".join(cmd))
+    with log.open("w") as f:
+        subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT)
+    print(f"done run {run}")
+
+if __name__ == "__main__":
+    with ThreadPoolExecutor(max_workers=PARALLEL) as pool:
+        list(pool.map(run_one, RUNS))
