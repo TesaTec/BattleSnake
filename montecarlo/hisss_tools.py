@@ -15,8 +15,8 @@ def seed_native(seed):
     CPP_LIB.lib.set_seed(int(seed) % (2**31 - 1))
 
 
-# creates a Blackout game: 15x15, 4 snakes, view radius 5
-def new_game(seed, num_players=4, size=15, view_radius=5):
+# creates a Blackout game: 11x11, 4 snakes, view radius 5 (the project guide's setup)
+def new_game(seed, num_players=4, size=11, view_radius=5):
     seed_native(seed)
     return hisss.BattleSnakeGame(hisss.BattleSnakeConfig(
         w=size, h=size, num_players=num_players, min_food=1, food_spawn_chance=15,

@@ -1,4 +1,4 @@
-# A* opponent for the evaluation. Copied from astar_agent.py on the DQN branch, so we play against the same opponents
+# A* baseline agent. Copied from astar_agent.py on the DQN branch, so all agents play against the same A*
 import heapq
 import random
 DELTAS = ((0, 1), (1, 0), (0, -1), (-1, 0))  # up, right, down, left -> action ids 0..3

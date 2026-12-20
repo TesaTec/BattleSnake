@@ -1,7 +1,7 @@
-# Tests the MCTS agents in Blackout with HISSS: 15x15, 4 snakes, view radius 5.
-# Our snake is player 0, and players 1-3 are A* bots. All agents play the same seeds.
-#   fo_full    MCTS_fo seeing the whole board (impossible in Blackout, but gives an upper bound)
-#   fo_fog     MCTS_fo given the fogged request, unchanged
+# Tests the MCTS agents in Blackout with HISSS: 11x11, 4 snakes, view radius 5 (the project guide's setup).
+# Our snake is player 0. The opponents are 3 different snakes: A* (1), BFS to food (2) and random (3).
+# All agents play the same seeds.
+# The fully observable result (MCTS_fo) comes from the normal-game evaluation, not from this script.
 #   po_naive   MCTS_po without memory
 #   po_memory  MCTS_po with memory
 # Uses the same config as the server (configs/candidate_winner.json). Run from the repo root:
@@ -10,7 +10,6 @@ import argparse
 import contextlib
 import io
 import json
-import math
 import random
 import statistics
 import time
@@ -18,36 +17,21 @@ from contextlib import closing
 from multiprocessing import Pool
 from pathlib import Path
 
-from . import hisss_tools
-from .algorithm import get_best_move
-from .astar_opponent import astar_move
-from .blackout import get_best_move_blackout
+from baseline_agents.astar_agent import astar_move
+from baseline_agents.bfs_agent import bfs_move
+from baseline_agents.random_agent import random_move
 from main import load_config
 
-AGENTS = ["fo_full", "fo_fog", "po_naive", "po_memory"]
+from . import hisss_tools
+from .blackout import get_best_move_blackout
 
-
-# HISSS sends a stacked tail once, but the official API repeats it. MCTS_fo expects the official format
-def official(request):
-    for snake in [request["you"]] + request["board"]["snakes"]:
-        body = snake["body"]
-        if body and {"x": -1, "y": -1} not in body and len(body) < snake["length"]:
-            snake["body"] = body + [body[-1]] * (snake["length"] - len(body))
-    return request
+AGENTS = ["po_naive", "po_memory"]
+OPPONENTS = {1: astar_move, 2: bfs_move, 3: random_move}
 
 
 # finds our move for a given agent
 def our_move(agent, game, game_id, config):
-    if agent == "fo_full":
-        radius, game.cfg.view_radius = game.cfg.view_radius, None   # removes the fog
-        try:
-            request = hisss_tools.board_of(game, 0, game_id)
-        finally:
-            game.cfg.view_radius = radius
-        return get_best_move(official(request), config)
     request = hisss_tools.board_of(game, 0, game_id)
-    if agent == "fo_fog":
-        return get_best_move(official(request), config)
     memory = agent == "po_memory"
     return get_best_move_blackout(request, dict(config, blackout=dict(config.get("blackout", {}), memory=memory)))
 
@@ -68,7 +52,7 @@ def play(job):
             length = game.player_lengths()[0]
             game.step(tuple(
                 hisss_tools.MOVES.index(move) if p == 0
-                else astar_move(hisss_tools.board_of(game, p, game_id))
+                else OPPONENTS[p](hisss_tools.board_of(game, p, game_id))
                 for p in game.players_at_turn()
             ))
             apples += int(game.is_player_alive(0) and game.player_lengths()[0] > length)
@@ -81,7 +65,7 @@ def play(job):
         }
 
 
-# computes win rate, 95% interval and means for each agent
+# computes the win rate and averages for each agent
 def summarise(games):
     summary = {}
     for agent in AGENTS:
@@ -92,7 +76,6 @@ def summarise(games):
         summary[agent] = {
             "games": n,
             "win_rate": wins,
-            "win_rate_95ci": 1.96 * math.sqrt(wins * (1 - wins) / n),
             "mean_outlived": statistics.mean(r["outlived"] for r in rows),
             "mean_turns": statistics.mean(r["turns"] for r in rows),
             "mean_apples": statistics.mean(r["apples"] for r in rows),
@@ -126,11 +109,11 @@ def main():
                   f"{'win' if game['won'] else game['turns']}", flush=True)
 
     summary = summarise(games)
-    print(f"\n{args.games} games per agent vs 3 A* bots, {args.time_ms:g} ms/move, "
+    print(f"\n{args.games} games per agent vs A*, BFS and random, {args.time_ms:g} ms/move, "
           f"{time.time() - started:.0f} s")
-    print(f"{'agent':<10} {'win rate':>12} {'outlived':>9} {'turns':>7} {'apples':>7} {'crashes':>8}")
+    print(f"{'agent':<10} {'win rate':>8} {'outlived':>9} {'turns':>7} {'apples':>7} {'crashes':>8}")
     for agent, r in summary.items():
-        print(f"{agent:<10} {r['win_rate']:>5.2f} ±{r['win_rate_95ci']:.2f} {r['mean_outlived']:>9.2f} "
+        print(f"{agent:<10} {r['win_rate']:>8.2f} {r['mean_outlived']:>9.2f} "
               f"{r['mean_turns']:>7.0f} {r['mean_apples']:>7.1f} {r['crashes']:>8}")
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
