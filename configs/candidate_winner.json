@@ -1,16 +1,15 @@
 {
-    "simulations": 246,
-    "max_depth": 16,
-    "exploration_constant": 0.884,
+    "simulations": 82,
+    "max_depth": 20,
+    "exploration_constant": 1.647,
     "time_limit_ms": 300,
-    "blackout": {
-        "memory": true,
-        "samples": 1,
-        "view_distance": 5,
-        "view_metric": "chebyshev",
-        "hidden_aware": true,
-        "ghost_horizon": 15,
-        "ghost_tries": 8,
-        "num_opponents": 3
+    "metrics": {
+        "id": "candidate_20261215_185058_02",
+        "games": 100,
+        "wins": 35,
+        "win_rate": 0.35,
+        "average_position": 2.95,
+        "response_p95_ms": 300.87799998000264,
+        "response_max_ms": 307.62929999036714
     }
 }
