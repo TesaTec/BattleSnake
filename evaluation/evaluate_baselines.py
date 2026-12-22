@@ -1,7 +1,5 @@
-"""Test the PPO models against the report's three baseline agents: A*, BFS and random.
+"""Test the PPO models against the three baseline agents: A*, BFS and random.
 
-Same setup as montecarlo/evaluate.py on the heuristicTree branch, so the numbers can be compared
-with MCTS: opponents 1-3 are A*, BFS and random, and the games use seeds 0-999. Full visibility.
 Tests every trained run in results/tests.csv. Models already in baselines_games.csv are not played again.
 
 --final instead plays the final variant (with and without kill reward), the default settings and A*
