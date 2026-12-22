@@ -3,6 +3,8 @@
 from game.movement import DIRECTIONS, get_legal_moves, simulate_turn
 from collections import deque
 
+from . import hisss_tools
+
 # vælger moves for mostander snakes i simulationen. Den antager at slangen altid går efter æbler
 def choose_opponent_moves(state, rng):
     actions = {}
@@ -46,7 +48,16 @@ def advance_state(state, our_move, rng):
         tuple(position) for position in state.get("food", [])
     }
 
-    next_state = simulate_turn(state, actions)
+    # BLACKOUT: simulerer med HISSS i Blackout, ellers med vores egen simulator
+    if state.get("blackout"):
+        next_state = hisss_tools.advance(state, actions)
+    else:
+        next_state = simulate_turn(state, actions)
+
+    # BLACKOUT: antallet af skjulte modstandere følger med til næste tur
+    if "hidden_opponents" in state:
+        next_state["hidden_opponents"] = state["hidden_opponents"]
+
     next_snake = get_snake(next_state, state["you"])
     food_eaten = state.get("_food_eaten", 0)
     if ate_food and next_snake is not None and next_snake["alive"]:
