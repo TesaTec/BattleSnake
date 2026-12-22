@@ -3,7 +3,6 @@ import io
 import os
 import zipfile
 from concurrent.futures import ProcessPoolExecutor
-import numpy as np
 import pandas as pd
 
 GAMES, CHUNK, FIRST_SEED = 1000, 100, 20_000_000
@@ -19,8 +18,8 @@ def load_policy(run, seed, width):
     """Rebuild the network and load its weights (PPO.load fails on these files in this setup)."""
     import torch
     from stable_baselines3 import PPO
-    from ppo_training import SoloEnv, prepare_observation
-    from multi_tools import board_of
+    from training.ppo_training import SoloEnv, prepare_observation
+    from simulation_tools.multi_tools import board_of
     torch.set_num_threads(1)
     model = PPO("MlpPolicy", SoloEnv(), policy_kwargs=dict(net_arch=[width] * 2), device="cpu")
     with zipfile.ZipFile(f"results/run{run}_seed{seed}_steps2048000/ppo.zip") as z:
@@ -30,8 +29,8 @@ def load_policy(run, seed, width):
 
 def play(job):
     variant, seed, run, width, start = job
-    from multi_tools import evaluate_multi, board_of
-    from astar_agent import astar_move
+    from simulation_tools.multi_tools import evaluate_multi, board_of
+    from baseline_agents.astar_agent import astar_move
     policy = load_policy(run, seed, width) if run else lambda game: astar_move(board_of(game, 0))
     rows = evaluate_multi(policy, CHUNK, first_seed=FIRST_SEED + start)
     return [(variant, seed, start + i, *row) for i, row in enumerate(rows)]

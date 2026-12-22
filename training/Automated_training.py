@@ -37,7 +37,7 @@ def run_one(job):
         return
     log = Path("results") / f"run{run}.log"
     log.parent.mkdir(exist_ok=True)
-    cmd = [sys.executable, "ppo_training.py", "--run", str(run), "--seed", str(seed),
+    cmd = [sys.executable, "-m", "training.ppo_training", "--run", str(run), "--seed", str(seed),
            "--steps", str(STEPS), *flags]
     print("start:", " ".join(cmd))
     with log.open("w") as f:

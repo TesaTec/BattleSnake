@@ -1,23 +1,18 @@
 """Learn which direction to move in solo Battlesnake by playing games in HISSS.
+
 Run: python dqn_train.py --seed 0 --steps 20000
 Complete the two marked steps in train(). All other code in this file is supplied.
 Deep reinforcement learning is pretty easy to do,
 once you figured out the state representation and the rewards.
 """
-
 import argparse
-import copy
 import csv
-from collections import deque
-from math import ceil
 from pathlib import Path
 import gymnasium as gym
 import numpy as np
-from stable_baselines3 import PPO
-from hisss_tools import DELTAS, TURN_LIMIT, new_game, board, advance, replay, TURN_LIMIT
-from multi_tools import new_multi_game, board_of, step_vs_astar, replay_multi, NUM_PLAYERS, KILL_REWARD, evaluate_multi
-from stable_baselines3.common.env_util import make_vec_env
-from stable_baselines3.common.vec_env import SubprocVecEnv
+from stable_baselines3 import DQN
+from simulation_tools.hisss_tools import DELTAS, TURN_LIMIT
+from simulation_tools.multi_tools import new_multi_game, board_of, step_vs_astar, replay_multi, evaluate_multi
 
 def flood_fill(start, blocked, w, h):
     seen, stack = {start}, [start]
@@ -29,11 +24,6 @@ def flood_fill(start, blocked, w, h):
                 seen.add(n)
                 stack.append(n)
     return len(seen)
-
-APPLES = 3                  # how many of the nearest apples the network sees
-ENEMIES = 3                 # how many of the nearest enemy snakes the network sees
-OBS_SIZE = 16 + 2 * APPLES + 3 * ENEMIES  # number of values prepare_observation returns
-
 
 def prepare_observation(state):
     """Convert one Battlesnake board dictionary into the seven inputs of our network.
@@ -96,24 +86,8 @@ def prepare_observation(state):
         next_cell = (x + dx, y + dy)
         head_risk.append(next_cell in danger)
 
-    # All apples, nearest first (Manhattan distance). The nearest one is used below as before.
-    foods = sorted(b["food"], key=lambda p:(abs(p["x"]-x)+abs(p["y"]-y), p["x"], p["y"]))
-    food = foods[0] if foods else s["head"]
-
-    # The next nearest apples as x/y offsets from the head (|x| + |y| is their Manhattan distance).
-    # Missing apples get (0, 0), the same "no apple" value the nearest apple uses.
-    more_apples = []
-    for f in foods[1:APPLES]:
-        more_apples += [(f["x"] - x) / (b["width"] - 1), (f["y"] - y) / (b["height"] - 1)]
-    more_apples += [0.0] * (2 * (APPLES - 1) - len(more_apples))
-
-    enemies = sorted((sn for sn in b["snakes"] if sn["id"] != s["id"]),
-                     key=lambda sn: (abs(sn["head"]["x"]-x)+abs(sn["head"]["y"]-y), sn["head"]["x"], sn["head"]["y"]))
-    near_enemies = []
-    for sn in enemies[:ENEMIES]:
-        near_enemies += [(sn["head"]["x"] - x) / (b["width"] - 1), (sn["head"]["y"] - y) / (b["height"] - 1),
-                         float(np.clip((sn["length"] - s["length"]) / 10, -1, 1))]
-    near_enemies += [0.0] * (3 * ENEMIES - len(near_enemies))
+    food = min(b["food"], key=lambda p:(abs(p["x"]-x)+abs(p["y"]-y), p["x"], p["y"]),
+               default=s["head"])
 
     def contested(f):
         mine = abs(f["x"] - x) + abs(f["y"] - y)
@@ -131,20 +105,7 @@ def prepare_observation(state):
                      s["health"] / 100,
                      float(bool(b["food"]) and contested(food)),
                      s["length"] / board_size,
-                     n_enemies / 3,
-                     *more_apples,
-                     *near_enemies], dtype=np.float32)
-
-
-# Self-play: PPO freezes a copy of the network after every rollout (2048 moves).
-# Each enemy snake is then played by a random recent copy with chance SELF_PLAY, otherwise by A*.
-SELF_PLAY = 0.5
-POOL_SIZE = 20  # how many recent copies to keep as opponents
-
-
-def frozen(policy):
-    """Let a frozen copy of our network steer an enemy snake, the same way astar_move does."""
-    return lambda board: int(policy.predict(prepare_observation(board))[0])
+                     n_enemies / 3], dtype=np.float32)
 
 
 class SoloEnv(gym.Env):
@@ -158,14 +119,9 @@ class SoloEnv(gym.Env):
     """
     action_space = gym.spaces.Discrete(4)
     # todo: update the shape (third parameter) to match whatever you return in prepare_observations
-    observation_space = gym.spaces.Box(-1., 1., (OBS_SIZE,), dtype=np.float32)
-    def __init__(self, kill_reward=KILL_REWARD):
-        self.kill_reward = kill_reward
+    observation_space = gym.spaces.Box(-1., 1., (18,), dtype=np.float32)
+    def __init__(self):
         self.game, self.history, self.steps = None, [], 0
-        self.pool = deque(maxlen=POOL_SIZE)  # frozen earlier copies of our network
-
-    def add_to_pool(self, policy):
-        self.pool.append(policy)
 
     def reset(self, *, seed=None, options=None):
         """Start a new episode and return (first observation, extra info)."""
@@ -175,32 +131,26 @@ class SoloEnv(gym.Env):
         # Only score and apples restart here; steps and history span all episodes.
         self.game = new_multi_game(self.np_random.integers(2**31-1))
         self.score, self.apples = 0., 0
-        # Pick who plays each enemy snake this game; snakes left out of the dict play A*.
-        self.enemies = {}
-        for p in range(1, NUM_PLAYERS):
-            if self.pool and self.np_random.random() < SELF_PLAY:
-                self.enemies[p] = frozen(self.pool[self.np_random.integers(len(self.pool))])
         return prepare_observation(board_of(self.game, 0)), {}
 
     def step(self, action):
         """Apply one move and return (next observation, reward, terminated, truncated, info)."""
-        reward, dead, ate = step_vs_astar(self.game, action, self.enemies, self.kill_reward)
+        reward, dead, ate = step_vs_astar(self.game, action)
         self.steps += 1
         self.score += reward
         self.apples += ate
         turns = self.game.turns_played
         capped = not dead and turns >= TURN_LIMIT
-        info = {}
         # Both endings finish an episode. Only death rules out future rewards;
         # at the artificial turn limit DQN can still use the final board's Q-value.
         if dead or capped:
             # step_vs_astar also ends the game when we are the last snake alive: that is a win.
             won = dead and self.game.is_player_alive(0)
-            info["episode_stats"] = (self.score, self.apples, turns, int(won))
+            self.history.append((self.steps, self.score, self.apples, turns, int(won)))
         # After death, seven zeros keep the expected shape; there is no next decision.
         # todo: update the shape (first parameter) to match whatever you return in prepare_observations
-        obs = np.zeros(OBS_SIZE, np.float32) if dead else prepare_observation(board_of(self.game, 0))
-        return obs, reward, dead, capped, info
+        obs = np.zeros(18, np.float32) if dead else prepare_observation(board_of(self.game, 0))
+        return obs, reward, dead, capped, {}
 
     def close(self):
         if self.game is not None:
@@ -210,66 +160,73 @@ class SoloEnv(gym.Env):
 from stable_baselines3.common.callbacks import BaseCallback
 
 class Progress(BaseCallback):
-    def __init__(self, total, every=1000):
+    def __init__(self, env, total, every=1000):
         super().__init__()
-        self.total, self.every = total, every
-        self.history = []          # (training_step, score, apples, turns, won)
-        self.next_print = every
+        self.env, self.total, self.every = env, total, every
 
     def _on_step(self):
-        for info in self.locals["infos"]:
-            if "episode_stats" in info:
-                self.history.append((self.num_timesteps, *info["episode_stats"]))
-        # num_timesteps grows by n_envs per call, so "% every == 0" would rarely hit
-        if self.num_timesteps >= self.next_print:
-            self.next_print += self.every
-            recent = self.history[-20:]
+        if self.num_timesteps % self.every == 0:
+            recent = self.env.history[-20:]
             if recent:
                 m = np.mean(recent, axis=0)
-                print(f"{self.num_timesteps}/{self.total} | "
-                      f"last {len(recent)}: return {m[1]:.2f}, apples {m[2]:.1f}, "
-                      f"turns {m[3]:.1f}, win rate {m[4]:.0%}")
+                print(f"{self.num_timesteps}/{self.total} | eps {self.model.exploration_rate:.2f} | "
+                      f"last {len(recent)}: return {m[1]:.2f}, apples {m[2]:.1f}, turns {m[3]:.1f}, "
+                      f"win rate {m[4]:.0%}")
         return True
 
-    def _on_rollout_end(self):
-        # PPO has just played a rollout and is about to update the network: freeze a copy
-        # now (right after an update, deepcopy fails), so later games can use it as an opponent.
-        # The envs run in subprocesses, so each one adds the copy to its own pool.
-        self.training_env.env_method("add_to_pool", copy.deepcopy(self.model.policy))
+def train(seed, steps, folder):
+    """Train one network and return (trained model, history of completed episodes).
 
+    seed selects the random run. steps counts moves across games, not games or
+    network updates. folder is where we save the policy and the episode log.
 
-
-N_ENVS = 8
-
-DEFAULTS = dict(learning_rate=3e-4, gamma=0.99, gae_lambda=0.95, ent_coef=0.01, clip_range=0.2, net_width=128,
-                kill_reward=KILL_REWARD)
-
-def train(seed, steps, folder, **overrides):
+    1. Create one DQN agent. Its MlpPolicy is a feed-forward network: seven
+       observations go in and four Q-values come out, one per direction.
+    2. Let that same agent play and learn in blocks of up to 1,000 moves.
+       Splitting the run into blocks lets us print progress while it trains.
+       SB3 stores transitions in a replay buffer, samples earlier experience
+       and updates the network. We do not need to write those updates ourselves.
+    """
     import torch
     torch.set_num_threads(1)
-    cfg = {**DEFAULTS, **overrides}
-    env = make_vec_env(SoloEnv, n_envs=N_ENVS, seed=seed, vec_env_cls=SubprocVecEnv,
-                       env_kwargs=dict(kill_reward=cfg["kill_reward"]))
-    options = dict(device="cpu",
-                   n_steps=256, batch_size=256,   # rollout = 256 * 8 = 2048
-                   learning_rate=cfg["learning_rate"], gamma=cfg["gamma"],
-                   gae_lambda=cfg["gae_lambda"], clip_range=cfg["clip_range"],
-                   ent_coef=cfg["ent_coef"],
-                   policy_kwargs=dict(net_arch=[cfg["net_width"]] * 2))
-    model = PPO("MlpPolicy", env, seed=seed, **options)
-
-    progress = Progress(steps)
+    env = SoloEnv()
+    options = dict(device="cpu", learning_rate=5e-4, buffer_size=100_000, learning_starts=1000,
+                   batch_size=64, gamma=0.99, train_freq=4, target_update_interval=500,
+                   exploration_fraction=0.3, exploration_initial_eps=1.0, exploration_final_eps=0.05,
+                   policy_kwargs=dict(net_arch=[64, 64]))
+    model = DQN("MlpPolicy", env, seed=seed, **options)
     try:
-        model.learn(total_timesteps=steps, callback=progress)
+        model.learn(total_timesteps=steps, callback=Progress(env, steps))
         folder.mkdir(parents=True, exist_ok=True)
-        model.save(folder / "ppo.zip")
+        model.save(folder / "dqn.zip")
         with (folder / "training.csv").open("w", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(["training_step", "episode_return", "apples", "turns", "won"])
-            writer.writerows(progress.history)
-        return model, progress.history
+            writer.writerows(env.history)
+        evaluate(model, folder)
+        return model, env.history
     finally:
         env.close()
+
+
+def evaluate(model, folder, games=200):
+    """Test the trained agent without any random moves and report its real win rate.
+
+    Training games include exploration, so they understate how good the agent is.
+    Here it always picks its best move. Results are saved to evaluation.csv.
+    """
+    def greedy(game):
+        action, _ = model.predict(prepare_observation(board_of(game, 0)), deterministic=True)
+        return int(action)
+    results = evaluate_multi(greedy, games)
+    with (folder / "evaluation.csv").open("w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(["won", "turns", "apples", "episode_return"])
+        writer.writerows(results)
+    win_rate, turns = np.mean(results, axis=0)[:2]
+    margin = 1.96 * np.sqrt(win_rate * (1 - win_rate) / games)   # 95% confidence interval
+    print(f"Greedy test over {games} games: win rate {win_rate:.1%} ± {margin:.1%}, "
+          f"mean turns {turns:.0f}")
 
 
 def visualize(model, history, folder, seed):
@@ -316,56 +273,17 @@ def visualize(model, history, folder, seed):
     def greedy(game):
         action, _ = model.predict(prepare_observation(board_of(game, 0)), deterministic=True)
         return int(action)
-    replay_multi(greedy, seed+1000000, folder/"greedy.gif", "PPO: greedy replay")
-
-
-def test(model, run, seed, steps, cfg, games=200):
-    """Play the same fixed test games against three A* snakes and log the result.
-
-    Every run adds one row to results/tests.csv, with the run index and all
-    hyperparameters, so each result is tied to its settings.
-    """
-    def greedy(game):
-        action, _ = model.predict(prepare_observation(board_of(game, 0)), deterministic=True)
-        return int(action)
-
-    results = np.array(evaluate_multi(greedy, games))  # rows: won, turns, apples, return
-    win_rate, turns, apples = results[:, 0].mean(), results[:, 1].mean(), results[:, 2].mean()
-    print(f"Test vs A*: win rate {win_rate:.0%} over {games} games, turns {turns:.1f}, apples {apples:.1f}")
-
-    log = Path("results") / "tests.csv"
-    new_file = not log.exists()
-    with log.open("a", newline="") as f:
-        writer = csv.writer(f)
-        if new_file:
-            writer.writerow(["run", "seed", "steps", "learning_rate", "gamma", "gae_lambda",
-                             "ent_coef", "clip_range", "net_width",
-                             "win_rate", "turns", "apples", "kill_reward"])
-        writer.writerow([run, seed, steps, cfg["learning_rate"], cfg["gamma"], cfg["gae_lambda"],
-                         cfg["ent_coef"], cfg["clip_range"], cfg["net_width"],
-                         win_rate, turns, apples, cfg["kill_reward"]])
+    replay_multi(greedy, seed+1000000, folder/"greedy.gif", "DQN: greedy replay")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--run", type=int, required=True)     # index from your spreadsheet
-    parser.add_argument("--steps", type=int, default=2048000)
+    parser.add_argument("--steps", type=int, default=20000)
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--lr", type=float, default=DEFAULTS["learning_rate"])
-    parser.add_argument("--gamma", type=float, default=DEFAULTS["gamma"])
-    parser.add_argument("--gae_lambda", type=float, default=DEFAULTS["gae_lambda"])
-    parser.add_argument("--ent_coef", type=float, default=DEFAULTS["ent_coef"])
-    parser.add_argument("--clip_range", type=float, default=DEFAULTS["clip_range"])
-    parser.add_argument("--net_width", type=int, default=DEFAULTS["net_width"])
-    parser.add_argument("--kill_reward", type=float, default=DEFAULTS["kill_reward"])
     args = parser.parse_args()
-    if args.steps <= 0 or args.steps % 2048 or args.seed < 0:
-        parser.error("Use a positive multiple of 2048 steps and a nonnegative seed.")
-
-    cfg = dict(learning_rate=args.lr, gamma=args.gamma, gae_lambda=args.gae_lambda,
-               ent_coef=args.ent_coef, clip_range=args.clip_range, net_width=args.net_width,
-               kill_reward=args.kill_reward)
-    folder = Path("results") / f"run{args.run}_seed{args.seed}_steps{args.steps}"
-    model, history = train(args.seed, args.steps, folder, **cfg)
+    if args.steps <= 0 or args.steps % 4 or args.seed < 0:
+        parser.error("Use a positive multiple of four steps and a nonnegative seed.")
+    # Change --seed to repeat the experiment; each seed and budget gets its own folder.
+    folder = Path("results") / f"dqn_seed{args.seed}_steps{args.steps}"
+    model, history = train(args.seed, args.steps, folder)
     visualize(model, history, folder, args.seed)
-    test(model, args.run, args.seed, args.steps, cfg)

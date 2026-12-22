@@ -3,8 +3,8 @@ from contextlib import closing
 import json
 import numpy as np
 import hisss
-from hisss_tools import TURN_LIMIT, seed_native, DELTAS
-from astar_agent import astar_move
+from simulation_tools.hisss_tools import TURN_LIMIT, seed_native, DELTAS
+from baseline_agents.astar_agent import astar_move
 
 NUM_PLAYERS = 4
 WIN_REWARD = 10.0

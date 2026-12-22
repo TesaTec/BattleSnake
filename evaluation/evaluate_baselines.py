@@ -14,7 +14,7 @@ from concurrent.futures import ProcessPoolExecutor
 from contextlib import closing
 from pathlib import Path
 import pandas as pd
-from final_retest import load_policy
+from evaluation.final_retest import load_policy
 
 GAMES, CHUNK = 1000, 50
 FINAL_SEED = 30_000_000
@@ -34,8 +34,8 @@ def play(job):
     from baseline_agents.astar_agent import astar_move
     from baseline_agents.bfs_agent import bfs_move
     from baseline_agents.random_agent import random_move
-    from hisss_tools import TURN_LIMIT
-    from multi_tools import board_of, new_multi_game, step_vs_astar, NUM_PLAYERS
+    from simulation_tools.hisss_tools import TURN_LIMIT
+    from simulation_tools.multi_tools import board_of, new_multi_game, step_vs_astar, NUM_PLAYERS
     enemies = {1: astar_move, 2: bfs_move, 3: random_move}
     policy = load_policy(run, seed, width) if run else lambda game: astar_move(board_of(game, 0))
     rows = []

@@ -17,7 +17,7 @@ NAMES = {
 }
 RUNS = {"baseline": {0: 20, 1: 21, 2: 49}, FINAL: {0: 59, 1: 60, 2: 61}}
 
-OUT = Path("results/figures")
+OUT = Path("./results/figures")
 OUT.mkdir(parents=True, exist_ok=True)
 plt.rcParams.update({
     "font.size": 8, "font.family": "sans-serif", "text.color": INK, "axes.labelcolor": MUTED,
@@ -32,7 +32,7 @@ def save(fig, name):
 
 def win_rates():
     """Every variant against A*, BFS and random: one dot per seed, a vertical tick for the mean."""
-    games = pd.read_csv("results/baselines_games.csv")
+    games = pd.read_csv("./results/baselines_games.csv")
     games = games[games.variant.isin([*NAMES, "A*"])]
     seeds = games.groupby(["variant", "seed"]).won.mean() * 100
     astar = seeds["A*"].mean()
