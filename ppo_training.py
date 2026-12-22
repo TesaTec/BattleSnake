@@ -15,7 +15,7 @@ import gymnasium as gym
 import numpy as np
 from stable_baselines3 import PPO
 from hisss_tools import DELTAS, TURN_LIMIT, new_game, board, advance, replay, TURN_LIMIT
-from multi_tools import new_multi_game, board_of, step_vs_astar, replay_multi, NUM_PLAYERS, evaluate_multi
+from multi_tools import new_multi_game, board_of, step_vs_astar, replay_multi, NUM_PLAYERS, KILL_REWARD, evaluate_multi
 from stable_baselines3.common.env_util import make_vec_env
 from stable_baselines3.common.vec_env import SubprocVecEnv
 
@@ -159,7 +159,8 @@ class SoloEnv(gym.Env):
     action_space = gym.spaces.Discrete(4)
     # todo: update the shape (third parameter) to match whatever you return in prepare_observations
     observation_space = gym.spaces.Box(-1., 1., (OBS_SIZE,), dtype=np.float32)
-    def __init__(self):
+    def __init__(self, kill_reward=KILL_REWARD):
+        self.kill_reward = kill_reward
         self.game, self.history, self.steps = None, [], 0
         self.pool = deque(maxlen=POOL_SIZE)  # frozen earlier copies of our network
 
@@ -183,7 +184,7 @@ class SoloEnv(gym.Env):
 
     def step(self, action):
         """Apply one move and return (next observation, reward, terminated, truncated, info)."""
-        reward, dead, ate = step_vs_astar(self.game, action, self.enemies)
+        reward, dead, ate = step_vs_astar(self.game, action, self.enemies, self.kill_reward)
         self.steps += 1
         self.score += reward
         self.apples += ate
@@ -240,13 +241,15 @@ class Progress(BaseCallback):
 
 N_ENVS = 8
 
-DEFAULTS = dict(learning_rate=3e-4, gamma=0.99, gae_lambda=0.95, ent_coef=0.01, clip_range=0.2, net_width=128)
+DEFAULTS = dict(learning_rate=3e-4, gamma=0.99, gae_lambda=0.95, ent_coef=0.01, clip_range=0.2, net_width=128,
+                kill_reward=KILL_REWARD)
 
 def train(seed, steps, folder, **overrides):
     import torch
     torch.set_num_threads(1)
     cfg = {**DEFAULTS, **overrides}
-    env = make_vec_env(SoloEnv, n_envs=N_ENVS, seed=seed, vec_env_cls=SubprocVecEnv)
+    env = make_vec_env(SoloEnv, n_envs=N_ENVS, seed=seed, vec_env_cls=SubprocVecEnv,
+                       env_kwargs=dict(kill_reward=cfg["kill_reward"]))
     options = dict(device="cpu",
                    n_steps=256, batch_size=256,   # rollout = 256 * 8 = 2048
                    learning_rate=cfg["learning_rate"], gamma=cfg["gamma"],
@@ -337,10 +340,10 @@ def test(model, run, seed, steps, cfg, games=200):
         if new_file:
             writer.writerow(["run", "seed", "steps", "learning_rate", "gamma", "gae_lambda",
                              "ent_coef", "clip_range", "net_width",
-                             "win_rate", "turns", "apples"])
+                             "win_rate", "turns", "apples", "kill_reward"])
         writer.writerow([run, seed, steps, cfg["learning_rate"], cfg["gamma"], cfg["gae_lambda"],
                          cfg["ent_coef"], cfg["clip_range"], cfg["net_width"],
-                         win_rate, turns, apples])
+                         win_rate, turns, apples, cfg["kill_reward"]])
 
 
 if __name__ == "__main__":
@@ -354,12 +357,14 @@ if __name__ == "__main__":
     parser.add_argument("--ent_coef", type=float, default=DEFAULTS["ent_coef"])
     parser.add_argument("--clip_range", type=float, default=DEFAULTS["clip_range"])
     parser.add_argument("--net_width", type=int, default=DEFAULTS["net_width"])
+    parser.add_argument("--kill_reward", type=float, default=DEFAULTS["kill_reward"])
     args = parser.parse_args()
     if args.steps <= 0 or args.steps % 2048 or args.seed < 0:
         parser.error("Use a positive multiple of 2048 steps and a nonnegative seed.")
 
     cfg = dict(learning_rate=args.lr, gamma=args.gamma, gae_lambda=args.gae_lambda,
-               ent_coef=args.ent_coef, clip_range=args.clip_range, net_width=args.net_width)
+               ent_coef=args.ent_coef, clip_range=args.clip_range, net_width=args.net_width,
+               kill_reward=args.kill_reward)
     folder = Path("results") / f"run{args.run}_seed{args.seed}_steps{args.steps}"
     model, history = train(args.seed, args.steps, folder, **cfg)
     visualize(model, history, folder, args.seed)

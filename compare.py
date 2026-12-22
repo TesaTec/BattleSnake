@@ -5,8 +5,8 @@ import matplotlib.pyplot as plt
 
 STEPS = 2048000
 BINS = 25
-PARAMS = ["learning_rate", "gamma", "gae_lambda", "ent_coef", "clip_range", "net_width"]
-BASE = dict(learning_rate=3e-4, gamma=0.99, gae_lambda=0.95, ent_coef=0.01, clip_range=0.2, net_width=128)
+PARAMS = ["learning_rate", "gamma", "gae_lambda", "ent_coef", "clip_range", "net_width", "kill_reward"]
+BASE = dict(learning_rate=3e-4, gamma=0.99, gae_lambda=0.95, ent_coef=0.01, clip_range=0.2, net_width=128, kill_reward=5)
 
 tests = pd.read_csv("results/tests.csv").drop_duplicates(["run", "seed"], keep="last")
 tests = tests[tests.steps == STEPS].copy()

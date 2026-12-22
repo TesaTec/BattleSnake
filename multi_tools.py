@@ -23,7 +23,7 @@ def board_of(game, player):
     return json.loads(hisss.to_battlesnake_json(game, player=player))
 
 
-def step_vs_astar(game, action, enemies=None):
+def step_vs_astar(game, action, enemies=None, kill_reward=KILL_REWARD):
     """Advance one turn. Returns (reward, terminated, ate) for player 0.
 
     Player 0 must be alive when this is called (the env ends the episode on death).
@@ -62,7 +62,7 @@ def step_vs_astar(game, action, enemies=None):
         if not game.is_player_alive(p) and cell in our_cells:
             kills += 1
 
-    reward = KILL_REWARD * kills
+    reward = kill_reward * kills
     if done:                                # we are alive and everyone else is dead
         return reward + WIN_REWARD, True, ate
     if ate:
