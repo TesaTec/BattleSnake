@@ -18,10 +18,13 @@ def seed_native(seed):
 # creates a Blackout game: 11x11, 4 snakes, view radius 5 (the project guide's setup)
 def new_game(seed, num_players=4, size=11, view_radius=5):
     seed_native(seed)
+    encoding = BestRestrictedEncodingConfig(
+        include_view_mask=view_radius is not None
+    )
     return hisss.BattleSnakeGame(hisss.BattleSnakeConfig(
         w=size, h=size, num_players=num_players, min_food=1, food_spawn_chance=15,
         all_actions_legal=True, view_radius=view_radius,
-        ec=BestRestrictedEncodingConfig()))
+        ec=encoding))
 
 
 # gets the request a player receives, with fog. HISSS makes a new game id every time,
