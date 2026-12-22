@@ -21,6 +21,12 @@ RUNS = [
     (30, 0, ["--net_width", "256"]),
 ]
 
+CONFIGS = [flags for run, seed, flags in RUNS if run != 21]
+
+MISSING = [(1, f) for f in CONFIGS[1:]] + [(2, f) for f in CONFIGS]
+RUNS = RUNS + [(40 + i, seed, flags) for i, (seed, flags) in enumerate(MISSING)]
+RUNS += [(59 + s, s, ["--net_width", "64", "--gamma", "0.9"]) for s in [0, 1, 2]]
+
 def run_one(job):
     run, seed, flags = job
     folder = Path("results") / f"run{run}_seed{seed}_steps{STEPS}"

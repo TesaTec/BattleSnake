@@ -72,7 +72,7 @@ def step_vs_astar(game, action, enemies=None):
     return reward, False, ate
 
 
-def evaluate_multi(policy, games=200):
+def evaluate_multi(policy, games=200, first_seed=10_000_000):
     """Play test games and return one (won, turns, apples, return) row per game.
 
     policy(game) -> action for player 0. The games always use the same seeds,
@@ -80,7 +80,7 @@ def evaluate_multi(policy, games=200):
     """
     results = []
     for i in range(games):
-        with closing(new_multi_game(10_000_000 + i)) as game:
+        with closing(new_multi_game(first_seed + i)) as game:
             apples, total, won = 0, 0., 0
             while game.turns_played < TURN_LIMIT:
                 reward, terminated, ate = step_vs_astar(game, policy(game))
