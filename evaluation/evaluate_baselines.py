@@ -15,7 +15,7 @@ from concurrent.futures import ProcessPoolExecutor
 from contextlib import closing
 from pathlib import Path
 import pandas as pd
-from evaluation.final_retest import load_policy
+from evaluation.load_policy import load_policy
 
 GAMES, CHUNK = 1000, 50
 FINAL_SEED = 30_000_000

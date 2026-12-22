@@ -13,7 +13,7 @@
 import random
 import typing
 
-from DQN_agent import choose_move
+from ppo_agent import choose_move
 
 
 # info is called when you create your Battlesnake on play.battlesnake.com

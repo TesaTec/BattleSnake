@@ -1,8 +1,9 @@
-"""Learn which direction to move in solo Battlesnake by playing games in HISSS.
-Run: python dqn_train.py --seed 0 --steps 20000
-Complete the two marked steps in train(). All other code in this file is supplied.
-Deep reinforcement learning is pretty easy to do,
-once you figured out the state representation and the rewards.
+"""Train a PPO agent for 4-snake Battlesnake in HISSS, against A* and earlier copies of itself.
+
+Run from the project root:
+    python -m training.ppo_training --run 1 --seed 0 --gamma 0.9 --net_width 64
+Add --blackout to train with limited vision. The model, training data and figures are saved in
+results/run<run>_seed<seed>_steps<steps>. training.Automated_training starts all runs from the report.
 """
 
 import argparse
@@ -37,19 +38,18 @@ OBS_SIZE = 16 + 2 * APPLES + 3 * ENEMIES  # number of values prepare_observation
 
 
 def prepare_observation(state):
-    """Convert one Battlesnake board dictionary into the seven inputs of our network.
+    """Convert one Battlesnake board dictionary into the 31 inputs of our network, in this order:
 
-    # todo: you can replace this logic with something you wish, I just explain this as a minimal version here
-    1. Find our head and look one cell up, right, down and left, in that order.
-       For each direction, record 1 if the next cell is inside the board and
-       clear of our body, otherwise 0. These flags describe immediate danger;
-       the agent can still choose any of the four actions.
-    2. Find the nearest apple by Manhattan distance. Record how far it is from
-       the head in x and y, relative to the board size. If no apple is present,
-       using the head as the default gives an offset of (0, 0).
-    3. Add the fraction of health remaining and return the seven numbers.
-       We reuse this function in dqn_battlesnake.py: the trained network expects
-       exactly the same inputs in exactly the same order when playing a real game.
+    - Safe move (4): 1 if the next cell up, right, down or left is free, otherwise 0.
+    - Area size (4): share of the board that can be reached after each move.
+    - Head risk (4): 1 if an enemy at least as long as us can also move into that cell.
+    - Nearest apple (2): x and y offset from our head, or (0, 0) without apples.
+    - Health (1), nearest apple contested by an enemy (1), our length (1), enemies alive (1).
+    - Second and third nearest apple (4): x and y offsets.
+    - Enemies, nearest first (9): x and y offset of the head, and length difference.
+
+    A trained network needs exactly the same inputs in the same order when it plays.
+    blackout/ppo_inputs.py has the version for limited vision.
     """
 
     b, s = state["board"], state["you"]
@@ -149,16 +149,12 @@ def frozen(policy, observe=prepare_observation):
 
 
 class SoloEnv(gym.Env):
-    """Stable Baselines3 requires the game to use the Gymnasium framework.
-     Here we wrap the efficient version of Battlesnake, called "HISSS"
-     such that it complies with Gymnasium's reset and step methods.
+    """Wraps the HISSS game in Gymnasium's reset and step methods, which Stable Baselines3 requires.
 
-    The agent chooses one of four direction IDs and receives seven observation
-    values (todo: this value needs to be adjusted when you change the prepare_observations).
+    The agent chooses one of four direction IDs and receives OBS_SIZE observation values.
     HISSS applies the game rules; this class just forwards information in the right format.
     """
     action_space = gym.spaces.Discrete(4)
-    # todo: update the shape (third parameter) to match whatever you return in prepare_observations
     observation_space = gym.spaces.Box(-1., 1., (OBS_SIZE,), dtype=np.float32)
     def __init__(self, kill_reward=KILL_REWARD, blackout=False):
         self.kill_reward = kill_reward
@@ -195,13 +191,12 @@ class SoloEnv(gym.Env):
         capped = not dead and turns >= TURN_LIMIT
         info = {}
         # Both endings finish an episode. Only death rules out future rewards;
-        # at the artificial turn limit DQN can still use the final board's Q-value.
+        # at the artificial turn limit PPO still uses its value estimate of the final board.
         if dead or capped:
             # step_vs_astar also ends the game when we are the last snake alive: that is a win.
             won = dead and self.game.is_player_alive(0)
             info["episode_stats"] = (self.score, self.apples, turns, int(won))
-        # After death, seven zeros keep the expected shape; there is no next decision.
-        # todo: update the shape (first parameter) to match whatever you return in prepare_observations
+        # When the game is over, zeros keep the expected shape; there is no next decision.
         obs = np.zeros(OBS_SIZE, np.float32) if dead else self.observe(board_of(self.game, 0))
         return obs, reward, dead, capped, info
 
@@ -284,7 +279,7 @@ def visualize(model, history, folder, seed, blackout=False):
        holds its middle 50%. Win rate is the share of each group's games where
        our snake was the last one alive.
     2. In greedy.gif we play one game. Now we always choose a move with
-       the highest predicted Q-value. There are no random exploration moves or
+       the highest probability. There are no random exploration moves or
        weight updates, so this replay can look different from the training games
        and should usually perform better.
     """

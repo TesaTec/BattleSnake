@@ -82,7 +82,7 @@ def evaluate_multi(policy, games=200, first_seed=10_000_000):
     """Play test games and return one (won, turns, apples, return) row per game.
 
     policy(game) -> action for player 0. The games always use the same seeds,
-    so every trained agent (any seed, DQN or PPO) is tested on the exact same games.
+    so every trained agent (any seed or variant) is tested on the exact same games.
     """
     results = []
     for i in range(games):
@@ -100,7 +100,7 @@ def evaluate_multi(policy, games=200, first_seed=10_000_000):
 
 
 def replay_multi(policy, seed, gif, title, view_radius=None):
-    """Like hisss_tools.replay, but draws all snakes. policy(game) -> action for player 0."""
+    """Play one game and save it as a GIF. policy(game) -> action for player 0."""
     from PIL import Image, ImageDraw
     colors = ["#358e9d", "#e07a5f", "#81b29a", "#b185db"]
     frames, apples, total = [], 0, 0.
