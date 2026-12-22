@@ -11,11 +11,17 @@ WIN_REWARD = 10.0
 KILL_REWARD = 5.0   # bonus for each enemy snake that dies by running into us
 
 
-def new_multi_game(seed):
+def new_multi_game(seed, view_radius=None):
     seed_native(seed)
+    if view_radius is None:
+        blackout = {}
+    else:
+        blackout = dict(
+            view_radius = view_radius, ec=hisss.game.encoding.BestRestrictedEncodingConfig()
+        )
     return hisss.BattleSnakeGame(hisss.BattleSnakeConfig(
         w=11, h=11, num_players=NUM_PLAYERS, min_food=1, food_spawn_chance=15,
-        all_actions_legal=True))
+        all_actions_legal=True, **blackout))
 
 
 def board_of(game, player):
@@ -93,13 +99,13 @@ def evaluate_multi(policy, games=200, first_seed=10_000_000):
     return results
 
 
-def replay_multi(policy, seed, gif, title):
+def replay_multi(policy, seed, gif, title, view_radius=None):
     """Like hisss_tools.replay, but draws all snakes. policy(game) -> action for player 0."""
     from PIL import Image, ImageDraw
     colors = ["#358e9d", "#e07a5f", "#81b29a", "#b185db"]
     frames, apples, total = [], 0, 0.
     real_rng = np.random.default_rng(seed)
-    with closing(new_multi_game(seed)) as game:
+    with closing(new_multi_game(seed, view_radius)) as game:
         for turn in range(TURN_LIMIT + 1):
             live = game.is_player_alive(0)
             im = Image.new("RGB", (464, 500), "#edf2f7")

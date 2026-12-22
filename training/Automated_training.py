@@ -28,6 +28,8 @@ RUNS = RUNS + [(40 + i, seed, flags) for i, (seed, flags) in enumerate(MISSING)]
 RUNS += [(59 + s, s, ["--net_width", "64", "--gamma", "0.9"]) for s in [0, 1, 2]]
 # RQ1: the final variant without the kill reward.
 RUNS += [(62 + s, s, ["--net_width", "64", "--gamma", "0.9", "--kill_reward", "0"]) for s in [0, 1, 2]]
+# The final variant retrained in Blackout.
+RUNS += [(65 + s, s, ["--net_width", "64", "--gamma", "0.9", "--blackout"]) for s in [0, 1, 2]]
 
 def run_one(job):
     run, seed, flags = job

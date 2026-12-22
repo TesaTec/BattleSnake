@@ -13,6 +13,8 @@ from pathlib import Path
 import gymnasium as gym
 import numpy as np
 from stable_baselines3 import PPO
+
+from blackout.ppo_inputs import prepare_blackout, VIEW_RADIUS
 from simulation_tools.hisss_tools import DELTAS, TURN_LIMIT
 from simulation_tools.multi_tools import new_multi_game, board_of, step_vs_astar, replay_multi, NUM_PLAYERS, KILL_REWARD, evaluate_multi
 from stable_baselines3.common.env_util import make_vec_env
@@ -141,9 +143,9 @@ SELF_PLAY = 0.5
 POOL_SIZE = 20  # how many recent copies to keep as opponents
 
 
-def frozen(policy):
+def frozen(policy, observe=prepare_observation):
     """Let a frozen copy of our network steer an enemy snake, the same way astar_move does."""
-    return lambda board: int(policy.predict(prepare_observation(board))[0])
+    return lambda board: int(policy.predict(observe(board))[0])
 
 
 class SoloEnv(gym.Env):
@@ -158,8 +160,10 @@ class SoloEnv(gym.Env):
     action_space = gym.spaces.Discrete(4)
     # todo: update the shape (third parameter) to match whatever you return in prepare_observations
     observation_space = gym.spaces.Box(-1., 1., (OBS_SIZE,), dtype=np.float32)
-    def __init__(self, kill_reward=KILL_REWARD):
+    def __init__(self, kill_reward=KILL_REWARD, blackout=False):
         self.kill_reward = kill_reward
+        self.view_radius = VIEW_RADIUS if blackout else None
+        self.observe = prepare_blackout if blackout else prepare_observation
         self.game, self.history, self.steps = None, [], 0
         self.pool = deque(maxlen=POOL_SIZE)  # frozen earlier copies of our network
 
@@ -172,14 +176,14 @@ class SoloEnv(gym.Env):
         self.close()
         # Draw a new HISSS seed for each game from the seeded Gymnasium generator.
         # Only score and apples restart here; steps and history span all episodes.
-        self.game = new_multi_game(self.np_random.integers(2**31-1))
+        self.game = new_multi_game(self.np_random.integers(2**31-1), self.view_radius)
         self.score, self.apples = 0., 0
         # Pick who plays each enemy snake this game; snakes left out of the dict play A*.
         self.enemies = {}
         for p in range(1, NUM_PLAYERS):
             if self.pool and self.np_random.random() < SELF_PLAY:
-                self.enemies[p] = frozen(self.pool[self.np_random.integers(len(self.pool))])
-        return prepare_observation(board_of(self.game, 0)), {}
+                self.enemies[p] = frozen(self.pool[self.np_random.integers(len(self.pool))], self.observe)
+        return self.observe(board_of(self.game, 0)), {}
 
     def step(self, action):
         """Apply one move and return (next observation, reward, terminated, truncated, info)."""
@@ -198,7 +202,7 @@ class SoloEnv(gym.Env):
             info["episode_stats"] = (self.score, self.apples, turns, int(won))
         # After death, seven zeros keep the expected shape; there is no next decision.
         # todo: update the shape (first parameter) to match whatever you return in prepare_observations
-        obs = np.zeros(OBS_SIZE, np.float32) if dead else prepare_observation(board_of(self.game, 0))
+        obs = np.zeros(OBS_SIZE, np.float32) if dead else self.observe(board_of(self.game, 0))
         return obs, reward, dead, capped, info
 
     def close(self):
@@ -243,12 +247,12 @@ N_ENVS = 8
 DEFAULTS = dict(learning_rate=3e-4, gamma=0.99, gae_lambda=0.95, ent_coef=0.01, clip_range=0.2, net_width=128,
                 kill_reward=KILL_REWARD)
 
-def train(seed, steps, folder, **overrides):
+def train(seed, steps, folder, blackout=False, **overrides):
     import torch
     torch.set_num_threads(1)
     cfg = {**DEFAULTS, **overrides}
     env = make_vec_env(SoloEnv, n_envs=N_ENVS, seed=seed, vec_env_cls=SubprocVecEnv,
-                       env_kwargs=dict(kill_reward=cfg["kill_reward"]))
+                       env_kwargs=dict(kill_reward=cfg["kill_reward"], blackout=blackout))
     options = dict(device="cpu",
                    n_steps=256, batch_size=256,   # rollout = 256 * 8 = 2048
                    learning_rate=cfg["learning_rate"], gamma=cfg["gamma"],
@@ -271,7 +275,7 @@ def train(seed, steps, folder, **overrides):
         env.close()
 
 
-def visualize(model, history, folder, seed):
+def visualize(model, history, folder, seed, blackout=False):
     """See how training progressed, then watch what the agent learned.
 
     1. In training.png each faint dot is a completed game, placed at the training
@@ -312,10 +316,11 @@ def visualize(model, history, folder, seed):
     fig.suptitle(f"Training progress over {len(data)} exploratory games (dots are single games)")
     fig.savefig(folder/"training.png", dpi=150)
     plt.close(fig)
+    observe = prepare_blackout if blackout else prepare_observation
     def greedy(game):
-        action, _ = model.predict(prepare_observation(board_of(game, 0)), deterministic=True)
+        action, _ = model.predict(observe(board_of(game, 0)), deterministic=True)
         return int(action)
-    replay_multi(greedy, seed+1000000, folder/"greedy.gif", "PPO: greedy replay")
+    replay_multi(greedy, seed+1000000, folder/"greedy.gif", "PPO: greedy replay", VIEW_RADIUS if blackout else None)
 
 
 def test(model, run, seed, steps, cfg, games=200):
@@ -357,6 +362,7 @@ if __name__ == "__main__":
     parser.add_argument("--clip_range", type=float, default=DEFAULTS["clip_range"])
     parser.add_argument("--net_width", type=int, default=DEFAULTS["net_width"])
     parser.add_argument("--kill_reward", type=float, default=DEFAULTS["kill_reward"])
+    parser.add_argument("--blackout", action="store_true")
     args = parser.parse_args()
     if args.steps <= 0 or args.steps % 2048 or args.seed < 0:
         parser.error("Use a positive multiple of 2048 steps and a nonnegative seed.")
@@ -365,6 +371,7 @@ if __name__ == "__main__":
                ent_coef=args.ent_coef, clip_range=args.clip_range, net_width=args.net_width,
                kill_reward=args.kill_reward)
     folder = Path("results") / f"run{args.run}_seed{args.seed}_steps{args.steps}"
-    model, history = train(args.seed, args.steps, folder, **cfg)
-    visualize(model, history, folder, args.seed)
-    test(model, args.run, args.seed, args.steps, cfg)
+    model, history = train(args.seed, args.steps, folder, args.blackout, **cfg)
+    visualize(model, history, folder, args.seed, args.blackout)
+    if not args.blackout:
+        test(model, args.run, args.seed, args.steps, cfg)
