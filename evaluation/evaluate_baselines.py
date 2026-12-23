@@ -19,19 +19,21 @@ from evaluation.load_policy import load_policy
 
 GAMES, CHUNK = 1000, 50
 FINAL_SEED = 30_000_000
-FINAL = ["baseline", "gamma=0.9, net_width=64", "gamma=0.9, net_width=64, kill_reward=0"]
+FINAL = ["baseline", "gamma=0.9, net_width=64", "gamma=0.9, net_width=64, kill_reward=0",
+         "gamma=0.9, net_width=64, steps=1.024e+07"]
 RETRAINED = "PPO retrained in Blackout"
 BLACKOUT = ([(RETRAINED, s, 65 + s, 64) for s in range(3)] +
             [("PPO not retrained", s, 59 + s, 64) for s in range(3)])
 COLUMNS = ["variant", "seed", "game", "won", "outlived", "turns", "apples"]
-BASE = dict(learning_rate=3e-4, gamma=0.99, gae_lambda=0.95, ent_coef=0.01, clip_range=0.2, net_width=128, kill_reward=5)
+BASE = dict(learning_rate=3e-4, gamma=0.99, gae_lambda=0.95, ent_coef=0.01, clip_range=0.2, net_width=128, kill_reward=5,
+            steps=2048000)
 
 def trained_agents():
-    """(variant, seed, run, width) for every 2,048,000-step run; a variant is named by what differs from the baseline."""
+    """(variant, seed, run, width) for every run of 2,048,000 or 10,240,000 steps; a variant is named by what differs from the baseline."""
     tests = pd.read_csv("results/tests.csv").drop_duplicates(["run", "seed"], keep="last")
     return [(", ".join(f"{k}={r[k]:g}" for k in BASE if r[k] != BASE[k]) or "baseline",
              int(r.seed), int(r.run), int(r.net_width))
-            for _, r in tests[tests.steps == 2048000].iterrows()]
+            for _, r in tests[tests.steps.isin([2048000, 10240000])].iterrows()]
 
 def play(job):
     variant, seed, run, width, start, blackout = job

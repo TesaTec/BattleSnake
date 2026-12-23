@@ -1,5 +1,6 @@
 --extra-index-url https://download.pytorch.org/whl/cpu
 flask
-numpy
-torch
-stable-baselines3==2.7.1
+gymnasium==1.4.0
+numpy==2.5.5
+torch==2.15.0
+stable-baselines3==2.9.2

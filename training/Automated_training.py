@@ -4,7 +4,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 STEPS = 2048000          # multiple of 2048
-PARALLEL = 2             # trainings at the same time
+LONG_STEPS = 5 * STEPS   # 10,240,000
+PARALLEL = 3             # trainings at the same time
 
 # (run index, seed, extra flags). Run 20/21 are the baseline with two seeds.
 RUNS = [
@@ -30,10 +31,13 @@ RUNS += [(59 + s, s, ["--net_width", "64", "--gamma", "0.9"]) for s in [0, 1, 2]
 RUNS += [(62 + s, s, ["--net_width", "64", "--gamma", "0.9", "--kill_reward", "0"]) for s in [0, 1, 2]]
 # The final variant retrained in Blackout.
 RUNS += [(65 + s, s, ["--net_width", "64", "--gamma", "0.9", "--blackout"]) for s in [0, 1, 2]]
+# The final variant with five times as many steps.
+RUNS += [(68 + s, s, ["--net_width", "64", "--gamma", "0.9", "--steps", str(LONG_STEPS)]) for s in [0, 1, 2]]
 
 def run_one(job):
     run, seed, flags = job
-    folder = Path("results") / f"run{run}_seed{seed}_steps{STEPS}"
+    steps = LONG_STEPS if "--steps" in flags else STEPS
+    folder = Path("results") / f"run{run}_seed{seed}_steps{steps}"
     if (folder / "ppo.zip").exists():            # already finished, skip
         print(f"skip run {run}")
         return

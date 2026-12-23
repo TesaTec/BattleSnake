@@ -1,6 +1,7 @@
 """Load a trained PPO model from results/ as a function game -> action."""
 import io
 import zipfile
+from pathlib import Path
 
 
 def load_policy(run, seed, width, observe=None):
@@ -13,7 +14,8 @@ def load_policy(run, seed, width, observe=None):
     observe = observe or prepare_observation
     torch.set_num_threads(1)
     model = PPO("MlpPolicy", SoloEnv(), policy_kwargs=dict(net_arch=[width] * 2), device="cpu")
-    with zipfile.ZipFile(f"results/run{run}_seed{seed}_steps2048000/ppo.zip") as z:
+    [path] = Path("results").glob(f"run{run}_seed{seed}_steps*/ppo.zip")
+    with zipfile.ZipFile(path) as z:
         weights = torch.load(io.BytesIO(z.read("policy.pth")), map_location="cpu", weights_only=True)
     model.policy.load_state_dict(weights)
     return lambda game: int(model.predict(observe(board_of(game, 0)), deterministic=True)[0])
